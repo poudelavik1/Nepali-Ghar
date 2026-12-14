@@ -14,7 +14,7 @@ NO_DOOR = {"passage", "open_terrace", "shop", "light_well", "stair", "lobby", "v
            "double_height"}
 OPEN_SPACES = {"verandah", "balcony"}
 OPEN_OK = {"living", "dining", "family", "flat_living", "study"}   # may use an open archway if no door fits
-COL_CLEAR = 0.30     # min solid wall between a column face... and a door frame (300 mm col -> 0.15 + 0.15)
+COL_CLEAR_EXTRA = 0.15  # preserve this much solid wall beyond the column face at door openings
 DOOR_W = {"toilet": 0.75, "puja": 0.75, "store": 0.75, "dress": 0.75, "utility": 0.75, "default": 0.9}
 ORDER = ["lobby", "passage", "living", "dining", "family", "flat_living", "open_terrace", "balcony"]
 FLIGHT_TREADS, TREAD = 8, 0.25           # 3.0 m floor: 18 risers of 167 mm -> 2 flights of 9 risers
@@ -302,9 +302,10 @@ class AccessAgent(Agent):
 
     def _archway(self, b, r, cands, reserved, f):
         """open 1.2 m archway (no leaf, no swing) between living-type spaces"""
+        col_clear = b.rules["structure"]["column_size"] / 2 + COL_CLEAR_EXTRA
         for o in cands:
             seg = shared_edge(r.rect, o.rect)
-            if not seg or seg_len(seg) < 1.2 + 2 * COL_CLEAR:
+            if not seg or seg_len(seg) < 1.2 + 2 * col_clear:
                 continue
             (sx0, sy0), (sx1, sy1) = seg
             vert = abs(sx0 - sx1) < 1e-9
@@ -324,13 +325,14 @@ class AccessAgent(Agent):
                 "bottom": abs(py - y0) < e and abs(qy - y0) < e, "top": abs(py - y1) < e and abs(qy - y1) < e}[side]
 
     def _try_positions(self, b, r, o, seg, w, reserved):
+        col_clear = b.rules["structure"]["column_size"] / 2 + COL_CLEAR_EXTRA
         (sx0, sy0), (sx1, sy1) = seg
         vert = abs(sx0 - sx1) < 1e-9
         lo, hi = (sy0, sy1) if vert else (sx0, sx1)
         L = hi - lo
-        starts = [lo + COL_CLEAR, hi - COL_CLEAR - w, lo + (L - w) / 2]
+        starts = [lo + col_clear, hi - col_clear - w, lo + (L - w) / 2]
         for a in starts:
-            if a < lo + COL_CLEAR - 1e-9 or a + w > hi - COL_CLEAR + 1e-9:
+            if a < lo + col_clear - 1e-9 or a + w > hi - col_clear + 1e-9:
                 continue
             p0 = (sx0, a) if vert else (a, sy0)
             p1 = (sx0, a + w) if vert else (a + w, sy0)

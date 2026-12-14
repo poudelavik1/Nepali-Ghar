@@ -12,8 +12,9 @@ What goes into the model (units kN, m):
                  inclined shell flights and landing shells connected to adjacent floor levels
   * loads      : Dead (self weight), SDL (floor / roof finish, false ceiling, brick walls drawn on each floor as beam
                  line loads minus windows / doors, half-bay partitions, parapets, stair waist and step loads),
-                 Live / LiveStorage / LiveRoof / LiveStair by room use (IS 875 or NBC 103), separate IS 875
-                 4.5 kN stair point-load pattern, EQX / EQY for ULS and SLS as NBC 105 user coefficients
+                 Live / LiveStorage / LiveRoof / LiveStair by room use (IS 875 or NBC 103), IS 875 horizontal/vertical
+                 parapet alternatives and balcony-edge line loads, separate 4.5 kN stair point-load pattern,
+                 EQX / EQY for ULS and SLS
   * mass       : self weight + SDL + 0.3 live + 0.6 storage live, roof live nil (NBC 105 cl. 5.2, Table 5-1)
   * cases      : Modal (12 modes) + linear static per pattern; NBC 105 cl. 3.6.1 combinations for ULS and SLS,
                  the ULS ones selected for concrete design; concrete design code IS 456:2000
@@ -41,6 +42,9 @@ LIVE_IS875 = {                     # kN/m2, IS 875 (Part 2):1987, Table 1 (dwell
     "default": 2.0, "toilet": 2.0, "stair": 3.0, "lobby": 3.0, "passage": 3.0,
     "balcony": 3.0, "verandah": 3.0, "store": 3.0,
 }
+IS875_PARAPET_LIVE_KN_M = 0.35     # Table 3: private dwelling parapets, landings and balconies
+IS875_ROOF_PARAPET_LIVE_KN_M = 0.75  # Table 3: roof parapets and handrails
+IS875_BALCONY_EDGE_KN_M = 1.5     # Table 1: concentrated balcony load at outer edge
 ETABS_LOAD_STANDARDS = {
     "IS875": "IS 875 (Part 2):1987 - India",
     "NBC103": "NBC 103 - Nepal",
@@ -54,6 +58,7 @@ MAT_CONCRETE, MAT_REBAR = 2, 6
 SLAB, SHELL_THIN = 0, 1
 LP_DEAD, LP_SUPERDEAD, LP_LIVE, LP_QUAKE = 1, 2, 3, 5
 DIR_GRAVITY = 10
+DIR_X, DIR_Y = 4, 5
 DIAPH_DEFINED = 3
 CNAME_CASE = 0
 
@@ -118,6 +123,8 @@ def structural_model(b, load_standard="IS875"):
         raise ETABSError(f"Unknown ETABS gravity load standard '{load_standard}'.")
     R, br, g = b.rules, b.brief, b.grid
     live_values = {**LIVE, **LIVE_IS875} if load_standard == "IS875" else LIVE
+    if load_standard == "IS875":
+        live_values["roof"] = 1.5 if br.terrace_floor else 0.75
     seis = nbc105(b)
     fh, nfl = R["floor_height"], br.floors
     built = built_cells(b)
@@ -128,7 +135,7 @@ def structural_model(b, load_standard="IS875"):
     dh_cell = b.double_height["cell"] if b.double_height else None
     ext_t = R["structure"]["wall_thickness"]
     int_t = R["structure"].get("internal_wall_thickness", ext_t)
-    col = R["structure"]["column_size"] if nfl <= 3 else (0.35 if nfl == 4 else 0.40)
+    col = max(R["structure"]["column_size"], 0.35 if nfl <= 4 else 0.40)
     slab_t = R.get("slab_depth", 0.125)
     mumty = br.terrace_floor and stair_cell is not None
     mh = R.get("mumty_height", 2.7)
@@ -160,7 +167,19 @@ def structural_model(b, load_standard="IS875"):
         return min(rs, key=lambda r: (r.rect[2] - r.rect[0]) * (r.rect[3] - r.rect[1])) if rs else None
 
     # line loads: walls standing on the beams of level k are the walls of floor k
-    line_loads = []                                 # (segment, story, kN/m)
+    line_loads = []                                 # wall/parapet dead loads on supporting beams
+    wall_frame_loads = parapet_frame_loads = 0
+    parapet_live_loads = []                         # (segment, story, nx, ny, kN/m, load height)
+    parapet_vertical_live_loads = []                # Table 3 vertical alternative to the horizontal action
+    balcony_edge_live_loads = []                    # alternative vertical line load on balcony outer edges
+
+    def parapet_normal(vert, ina, inb):
+        if ina == inb:
+            return 0.0, 0.0
+        if vert:
+            return (1.0 if ina else -1.0), 0.0
+        return 0.0, (1.0 if ina else -1.0)
+
     for k in range(1, nfl + 1):
         f, on_roof = k, (k == nfl)
         for s in segs:
@@ -173,6 +192,7 @@ def structural_model(b, load_standard="IS875"):
             ca = (i0 - 1, j0) if vert else (i0, j0 - 1)
             ina, inb = ca in built, (i0, j0) in built
             depth, Lseg = beam_depth(span_of(s)), span_of(s)
+            is_parapet = False
             if on_roof:
                 ra = room_at(f, *pa) if (ina and br.terrace_floor) else None
                 rb = room_at(f, *pb) if (inb and br.terrace_floor) else None
@@ -182,6 +202,7 @@ def structural_model(b, load_standard="IS875"):
                     t = ext_t if (not ina or not inb or not (enclosed(ra) and enclosed(rb))) else int_t
                 elif ina != inb:
                     h, t = R.get("parapet", 1.0), 0.115           # parapet on the roof edge
+                    is_parapet = True
                 else:
                     continue
                 q = GAMMA_BRICK * t * h
@@ -201,6 +222,13 @@ def structural_model(b, load_standard="IS875"):
                     if r_in is None or r_in.type in ("verandah", "balcony"):
                         if r_in is not None and r_in.type == "balcony":
                             line_loads.append((s, names[k], GAMMA_BRICK * 0.115 * 1.0))   # balcony railing
+                            parapet_frame_loads += 1
+                            if load_standard == "IS875":
+                                nx, ny = parapet_normal(vert, ina, inb)
+                                q_live = IS875_PARAPET_LIVE_KN_M
+                                parapet_live_loads.append((s, names[k], nx, ny, q_live, R.get("parapet", 1.0)))
+                                parapet_vertical_live_loads.append((s, names[k], q_live))
+                                balcony_edge_live_loads.append((s, names[k], IS875_BALCONY_EDGE_KN_M))
                         continue
                     if r_in.type == "shop":
                         continue                                  # shutter front
@@ -216,8 +244,30 @@ def structural_model(b, load_standard="IS875"):
                 q = GAMMA_BRICK * t * max(0.0, h * Lseg - opening) / Lseg
             if q > 0.05:
                 line_loads.append((s, names[k], q))
+                if is_parapet:
+                    parapet_frame_loads += 1
+                    if load_standard == "IS875":
+                        nx, ny = parapet_normal(vert, ina, inb)
+                        q_live = IS875_ROOF_PARAPET_LIVE_KN_M
+                        parapet_live_loads.append((s, names[k], nx, ny, q_live, h))
+                        parapet_vertical_live_loads.append((s, names[k], q_live))
+                else:
+                    wall_frame_loads += 1
     for s in mumty_segs:
         line_loads.append((s, "MUMTY", GAMMA_BRICK * 0.115 * 0.3))       # small parapet on the mumty roof
+        parapet_frame_loads += 1
+        if load_standard == "IS875":
+            (i0, j0), (i1, j1) = s
+            vert = i0 == i1
+            cell_i, cell_j = stair_cell
+            if vert:
+                nx = -1.0 if i0 == cell_i else 1.0
+                ny = 0.0
+            else:
+                nx = 0.0
+                ny = -1.0 if j0 == cell_j else 1.0
+            parapet_live_loads.append((s, "MUMTY", nx, ny, IS875_ROOF_PARAPET_LIVE_KN_M, 0.3))
+            parapet_vertical_live_loads.append((s, "MUMTY", IS875_ROOF_PARAPET_LIVE_KN_M))
 
     # area loads per slab
     area_sdl, area_live = [], []                    # (cell, story, kN/m2[, pattern])
@@ -235,6 +285,8 @@ def structural_model(b, load_standard="IS875"):
                     pat = "LiveStorage"                 # storage: lambda 0.6 (NBC 105 Table 5-1)
                 elif is_roof and all(r.type == "open_terrace" for r in rs):
                     pat = "LiveRoof"                    # open roof: nil in the seismic weight
+                elif load_standard == "IS875" and any(r.type == "balcony" for r in rs):
+                    pat = "LiveBalcony"
                 else:
                     pat = "Live"
                 if br.ceiling != "none" and any(r.type not in OPEN_TYPES for r in rs) and not is_roof:
@@ -403,15 +455,36 @@ def structural_model(b, load_standard="IS875"):
     lam_s = seis["live_storage"] if seis else 0.6
     lam_r = seis["roof_live_in_weight"] if seis else 0.0
     LIVES = ["Live", "LiveStorage", "LiveRoof"] + (["LiveStair"] if stair_areas else [])
+    if load_standard == "IS875" and any(pat == "LiveBalcony" for _, _, _, pat in area_live):
+        LIVES.append("LiveBalcony")
+    if parapet_live_loads:
+        LIVES.append("LiveParapet")
+    if parapet_vertical_live_loads:
+        LIVES.append("LiveParapetVertical")
+    if balcony_edge_live_loads:
+        LIVES.append("LiveBalconyEdge")
     EQ = [(f"EQ{d}-{ls}", d, ls) for ls in ("ULS", "SLS") for d in ("X", "Y")]
     dead = [("Dead", 1), ("SDL", 1)]
     live_l = [("Live", lam), ("LiveStorage", lam_s), ("LiveRoof", lam)]
     if stair_areas:
         live_l.append(("LiveStair", lam))
-    combos = [("1.2DL+1.5LL", [("Dead", 1.2), ("SDL", 1.2)] + [(lv, 1.5) for lv in LIVES], True)]
+    if "LiveBalcony" in LIVES:
+        live_l.append(("LiveBalcony", lam))
+    normal_live = [lv for lv in LIVES if lv not in ("LiveBalconyEdge", "LiveParapetVertical")]
+    combos = [("1.2DL+1.5LL", [("Dead", 1.2), ("SDL", 1.2)] + [(lv, 1.5) for lv in normal_live], True)]
+    if balcony_edge_live_loads:
+        balcony_live = [lv for lv in normal_live if lv != "LiveBalcony"] + ["LiveBalconyEdge"]
+        combos.append(("1.2DL+1.5LL:BalconyEdge",
+                       [("Dead", 1.2), ("SDL", 1.2)] + [(lv, 1.5) for lv in balcony_live], True))
+    if parapet_vertical_live_loads:
+        vertical_parapet_live = [lv for lv in normal_live if lv != "LiveParapet"] + ["LiveParapetVertical"]
+        combos.append(("1.2DL+1.5LL:ParapetVertical",
+                       [("Dead", 1.2), ("SDL", 1.2)] + [(lv, 1.5) for lv in vertical_parapet_live], True))
     if stair_point_loads:
         for flight in stair_point_loads:
-            point_live = [lv for lv in LIVES if lv != "LiveStair"] + [f"LiveStairPoint{flight}"]
+            point_live = [lv for lv in LIVES if lv not in
+                          ("LiveStair", "LiveBalconyEdge", "LiveParapetVertical")]
+            point_live.append(f"LiveStairPoint{flight}")
             combos.append((f"1.2DL+1.5LL:Stair{flight}Point",
                            [("Dead", 1.2), ("SDL", 1.2)] + [(lv, 1.5) for lv in point_live], True))
     for nm, d, ls in EQ:
@@ -427,12 +500,17 @@ def structural_model(b, load_standard="IS875"):
         "mumty_nodes": mumty_nodes, "mumty_segs": mumty_segs, "slabs": slabs, "col": col, "csec": csec,
         "depths": depths, "bsec": bsec, "span_of": span_of, "slab_t": slab_t, "line_loads": line_loads,
         "area_sdl": area_sdl, "area_live": area_live, "stair_areas": stair_areas,
+        "parapet_live_loads": parapet_live_loads,
+        "parapet_vertical_live_loads": parapet_vertical_live_loads,
+        "balcony_edge_live_loads": balcony_edge_live_loads,
+        "wall_frame_loads": wall_frame_loads, "parapet_frame_loads": parapet_frame_loads,
         "stair_point_loads": stair_point_loads, "stair_base_supports": stair_base_supports,
         "stair_support_columns": stair_support_columns,
         "stair": stair_info, "load_standard": load_standard,
         "seis": seis, "LIVES": LIVES, "EQ": EQ, "combos": combos,
         "mass": [("SDL", 1), ("Live", lam), ("LiveStorage", lam_s), ("LiveRoof", lam_r)]
-                + ([("LiveStair", lam)] if stair_areas else []),
+                + ([("LiveStair", lam)] if stair_areas else [])
+                + ([("LiveBalcony", lam)] if "LiveBalcony" in LIVES else []),
         "top_story": "MUMTY" if mumty else names[nfl],
         "cracked": seis["cracked"] if seis else {"beam": 0.35, "column": 0.70, "shear": 0.40},
         "code": R["structure"].get("concrete_design_code", "IS 456:2000"),
@@ -508,9 +586,15 @@ class ETABSAgent(Agent):
                           f"{stair['udl_kn_m2']:.1f} kN/m² live UDL")
             if stair["point_load_kn"]:
                 stair_note += f" and {stair['point_load_kn']:.1f} kN point load per flight"
+            parapet_q = "/".join(f"{q:.2f}" for q in summary["parapet_live_load_values_kn_m"]) or "0"
             self.say(b, f"ETABS model built through the API and saved: {summary['path']} - {summary['columns']} "
                         f"columns, {summary['beams']} beams, {summary['slabs']} floor slabs, "
-                        f"{summary['line_loads']} wall loads, {summary['base_fixed_supports']} fixed base joints; "
+                        f"{summary['wall_frame_loads']} wall and {summary['parapet_frame_loads']} parapet/rail "
+                        f"beam line loads, IS 875 parapet horizontal loads "
+                        f"{parapet_q} kN/m "
+                        f"with separate vertical alternatives, "
+                        f"balcony edge {summary['balcony_edge_live_load_kn_m']:.2f} kN/m, "
+                        f"{summary['base_fixed_supports']} fixed base joints; "
                         f"{ETABS_LOAD_STANDARDS[S['load_standard']]} gravity loads{stair_note}; "
                         f"seismic Cd {S['seis']['Cd_uls']:.3f} / {S['seis']['Cd_sls']:.3f}"
                         + (f"; analysed, first period {summary['T1_etabs']:.3f} s" if summary.get("T1_etabs") else ""))
@@ -658,6 +742,14 @@ class ETABSAgent(Agent):
                 ("LiveRoof", LP_LIVE, 0)]
         if S["stair_areas"]:
             want.append(("LiveStair", LP_LIVE, 0))
+        if S["parapet_live_loads"]:
+            want.append(("LiveParapet", LP_LIVE, 0))
+        if S["parapet_vertical_live_loads"]:
+            want.append(("LiveParapetVertical", LP_LIVE, 0))
+        if S["balcony_edge_live_loads"]:
+            want.append(("LiveBalconyEdge", LP_LIVE, 0))
+        if any(pat == "LiveBalcony" for _, _, _, pat in S["area_live"]):
+            want.append(("LiveBalcony", LP_LIVE, 0))
         want += [(f"LiveStairPoint{flight}", LP_LIVE, 0) for flight in S["stair_point_loads"]]
         want += [(e[0], LP_QUAKE, 0) for e in S["EQ"]]
         for nm, t, sw in want:
@@ -686,6 +778,26 @@ class ETABSAgent(Agent):
         for s, story, q in S["line_loads"]:
             ok(M.FrameObj.SetLoadDistributed(beam_name[(s, story)], "SDL", 1, DIR_GRAVITY, 0, 1, q, q),
                f"wall load {s} {story}")
+        for s, story, q in S["balcony_edge_live_loads"]:
+            ok(M.FrameObj.SetLoadDistributed(beam_name[(s, story)], "LiveBalconyEdge", 1,
+                                             DIR_GRAVITY, 0, 1, q, q),
+               "IS 875 balcony-edge alternative live load")
+        for s, story, nx, ny, q, h in S["parapet_live_loads"]:
+            frame = beam_name[(s, story)]
+            if nx:
+                ok(M.FrameObj.SetLoadDistributed(frame, "LiveParapet", 1, DIR_X, 0, 1, nx * q, nx * q),
+                   "IS 875 horizontal parapet/balustrade load X")
+                ok(M.FrameObj.SetLoadDistributed(frame, "LiveParapet", 2, DIR_Y, 0, 1, nx * q * h, nx * q * h),
+                   "IS 875 parapet load eccentric moment Y")
+            if ny:
+                ok(M.FrameObj.SetLoadDistributed(frame, "LiveParapet", 1, DIR_Y, 0, 1, ny * q, ny * q),
+                   "IS 875 horizontal parapet/balustrade load Y")
+                ok(M.FrameObj.SetLoadDistributed(frame, "LiveParapet", 2, DIR_X, 0, 1, -ny * q * h, -ny * q * h),
+                   "IS 875 parapet load eccentric moment X")
+        for s, story, q in S["parapet_vertical_live_loads"]:
+            ok(M.FrameObj.SetLoadDistributed(beam_name[(s, story)], "LiveParapetVertical", 1,
+                                             DIR_GRAVITY, 0, 1, q, q),
+               "IS 875 vertical parapet/balustrade alternative load")
         for c, story, q in S["area_sdl"]:
             if (c, story) in area_name:
                 ok(M.AreaObj.SetLoadUniform(area_name[(c, story)], "SDL", q, DIR_GRAVITY), f"finish load {c}")
@@ -737,6 +849,9 @@ class ETABSAgent(Agent):
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         ok(M.File.Save(path), f"save {path}")
         out = {"path": path, "columns": ncol, "beams": nbeam, "slabs": nslab, "line_loads": len(S["line_loads"]),
+               "wall_frame_loads": S["wall_frame_loads"], "parapet_frame_loads": S["parapet_frame_loads"],
+               "parapet_live_load_values_kn_m": sorted({q for _, _, _, _, q, _ in S["parapet_live_loads"]}),
+               "balcony_edge_live_load_kn_m": IS875_BALCONY_EDGE_KN_M if S["balcony_edge_live_loads"] else 0.0,
                "stair": {**S["stair"], "shell_areas": len(stair_area_names)},
                "base_fixed_supports": len(base_fixed), "load_standard": S["load_standard"],
                "column": S["csec"], "beam_sections": [S["bsec"](d) for d in S["depths"]], "seismic": S["seis"]}

@@ -11,6 +11,8 @@ class StructureAgent(Agent):
     def run(self, b):
         """Propose a regular column grid inside the buildable area."""
         s = b.rules["structure"]
+        # Keep the architectural drawing and ETABS model on the same starting sections.
+        s["column_size"] = max(s["column_size"], 0.35 if b.brief.floors <= 4 else 0.40)
         x0, y0, x1, y1 = b.buildable
         L, B = x1 - x0, y1 - y0
         nx = max(1, math.ceil(L / s["max_span"]))
@@ -43,7 +45,7 @@ class StructureAgent(Agent):
         sy = sorted({round(ys[k + 1] - ys[k], 2) for k in range(ny)})
         self.say(b, f"Column grid {nx + 1} x {ny + 1} lines, bays {'/'.join(f'{v:.2f}' for v in sx)} x "
                     f"{'/'.join(f'{v:.2f}' for v in sy)} m, "
-                    f"{(nx + 1) * (ny + 1)} columns of {s['column_size'] * 1000:.0f} mm min. "
+                    f"{(nx + 1) * (ny + 1)} columns, initial size {s['column_size'] * 1000:.0f} mm. "
                     f"Same grid on every floor (no floating columns).")
         if b.brief.style != "village" and min(L / nx, B / ny) < s["min_span"]:
             self.say(b, "Note: one bay direction is below the preferred minimum span; rooms may feel narrow.")

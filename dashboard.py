@@ -164,12 +164,17 @@ def etabs_panel():
     st.selectbox("ETABS gravity-load standard", list(ETABS_LOAD_STANDARDS),
                  format_func=lambda key: ETABS_LOAD_STANDARDS[key], key="etabs_load_standard",
                  help="IS 875 mode applies residential imposed loads, including a 3.0 kN/m² stair UDL and separate "
-                      "4.5 kN concentrated stair-load patches. The separate balcony-edge load and other special "
-                      "concentrated actions are not generated. NBC 105 seismic loads and combinations remain "
+                      "4.5 kN concentrated stair-load patches. Balcony edge loads are checked as an alternative "
+                      "to balcony UDL. Other special concentrated actions are not generated. NBC 105 seismic loads and combinations remain "
                       "based on the project site settings.")
     st.caption("The Indian option applies IS 875 residential dwelling loads where the table covers the room; "
-               "unlisted uses retain project load values. Balcony-edge and other special concentrated loads need "
-               "separate engineering review. Seismic coefficients and combinations remain NBC 105.")
+               "unlisted uses retain project load values. Other special concentrated loads need separate "
+               "engineering review. Seismic coefficients and combinations remain NBC 105.")
+    st.caption("Wall and parapet dead weights are assigned as distributed beam loads. With IS 875 selected, "
+               "floor/stair live loads follow the residential tables; dwelling balcony rails and landings get "
+               "0.35 kN/m, while roof parapets get 0.75 kN/m at coping level. Separate vertical alternative "
+               "combinations are provided as required by Part 2. Balcony edge line load is modeled separately "
+               "from its UDL.")
     st.caption("The stair landing edges meet the column grid directly. Mid-height support columns are split at "
                "the landing elevations so those stair shells share joints with the columns. Column and stair "
                "base joints are fixed. Stair self-weight, step concrete, finish, and live loads are assigned "
@@ -215,7 +220,11 @@ def etabs_panel():
                    f"stair {stair.get('udl_kn_m2', 0):.1f} kN/m² UDL")
         if stair.get("point_load_kn"):
             summary += f" + separate {stair['point_load_kn']:.1f} kN point-load patches"
-        summary += f"; {s['line_loads']} wall loads"
+        qvalues = "/".join(f"{q:.2f}" for q in s.get("parapet_live_load_values_kn_m", [])) or "0"
+        summary += (f"; {s.get('wall_frame_loads', 0)} wall + {s.get('parapet_frame_loads', 0)} parapet/rail "
+                    f"frame loads; IS 875 parapet horizontal {qvalues} kN/m, with vertical alternatives")
+        if s.get("balcony_edge_live_load_kn_m"):
+            summary += f"; alternative balcony edge load {s['balcony_edge_live_load_kn_m']:.1f} kN/m"
         if sz:
             summary += f"; seismic coefficient {sz['Cd_uls']:.3f} (ULS) / {sz['Cd_sls']:.3f} (SLS)"
         if s.get("T1_etabs"):
@@ -264,6 +273,87 @@ def form_to_dict():
         d[k] = s[k]
     d["budget_npr"] = int(round(float(s["budget_lakh"]) * 1e5))
     return d
+
+
+def land_area_m2(d):
+    """Area calculated from the typed plot dimensions or ordered survey points."""
+    scale = FT if d["units"] == "ft" else 1.0
+    if "points" not in d:
+        return float(d["plot_width"]) * float(d["plot_depth"]) * scale ** 2
+    points = [(float(p["x"]) * scale, float(p["y"]) * scale) for p in d["points"]]
+    if len(points) < 3:
+        return 0.0
+    return abs(sum(points[i][0] * points[(i + 1) % len(points)][1]
+                   - points[(i + 1) % len(points)][0] * points[i][1]
+                   for i in range(len(points)))) / 2
+
+
+def validate_land():
+    errors = []
+    try:
+        d = form_to_dict()
+        area = land_area_m2(d)
+        if not math.isfinite(area) or area <= 0:
+            errors.append("The plot area is zero. Check the width and depth, or enter at least three different corner points.")
+        if "points" in d:
+            pts = d.get("points", [])
+            if len(pts) < 3:
+                errors.append("Enter at least three valid corner points in boundary order.")
+            elif any(not math.isfinite(float(p[axis])) for p in pts for axis in ("x", "y")):
+                errors.append("Every plot corner needs finite numeric x and y coordinates.")
+            elif len({(round(p["x"], 6), round(p["y"], 6)) for p in pts}) != len(pts):
+                errors.append("Two or more plot corners are at the same coordinates. Correct or remove duplicate points.")
+            else:
+                from shapely.geometry import Polygon
+                polygon = Polygon([(p["x"], p["y"]) for p in pts])
+                if not polygon.is_valid:
+                    errors.append("The plot boundary crosses itself or has an invalid corner order. List each corner once, around the boundary.")
+        roads = d.get("roads", []) if "points" not in d else [e for e in d.get("edges", []) if e["kind"] == "road"]
+        if not roads:
+            errors.append("Mark at least one plot edge as a road before continuing.")
+        local_text = str(d.get("plot_area_local", "")).strip()
+        if local_text:
+            try:
+                local = parse_local_area(local_text)
+                if local is None or local <= 0:
+                    errors.append("The land-record area must be greater than zero. Enter ropani-aana-paisa-daam or bigha-kattha-dhur.")
+                elif area > 0 and abs(area - local) / local > 0.05:
+                    errors.append(f"The measured plot area ({area:.1f} m²) differs from the land-record area "
+                                  f"({local:.1f} m²) by more than 5%.")
+            except ValueError as ex:
+                errors.append(str(ex))
+    except (KeyError, TypeError, ValueError) as ex:
+        errors.append(f"Complete the land inputs first: {ex}")
+    return errors
+
+
+def validate_house():
+    try:
+        brief_from_dict(form_to_dict())
+    except (BriefError, KeyError, TypeError, ValueError) as ex:
+        return [f"Check the house inputs: {ex}"]
+    return []
+
+
+def step_navigation(step, next_label, validator=None):
+    previous, forward = st.columns([1, 5])
+    if step > 1 and previous.button("← Back", key=f"wizard_back_{step}"):
+        st.session_state["wizard_step"] = step - 1
+        st.rerun()
+    if next_label and forward.button(next_label, type="primary", key=f"wizard_next_{step}"):
+        errors = validator() if validator else []
+        if errors:
+            st.error("Fix these items before continuing:")
+            for error in errors:
+                st.markdown(f"- {error}")
+            st.info("To resolve an area mismatch, confirm the record uses ropani/aana/paisa/daam (Hill system) "
+                    "or bigha/kattha/dhur (Terai system); 1 ropani is about 508.74 m² and 1 bigha about "
+                    "6,772.63 m². Check the m/ft selector, remeasure each boundary edge, and enter irregular "
+                    "corners in order. For a non-rectangular plot, use corner points instead of width × depth. "
+                    "Change the recorded area only after checking the lalpurja or survey.")
+        else:
+            st.session_state["wizard_step"] = step + 1
+            st.rerun()
 
 
 def sync_edges(n):
@@ -354,10 +444,12 @@ with st.sidebar:
     pick = st.selectbox("Start from", files, format_func=lambda p: p.name)
     if st.button("Load selected"):
         load_into_state(yaml.safe_load(open(pick, encoding="utf-8")))
+        st.session_state["wizard_step"] = 1
         st.rerun()
     up = st.file_uploader("...or open your own house file (.yaml)", type=["yaml", "yml"])
     if up is not None and st.button("Load uploaded file"):
         load_into_state(yaml.safe_load(up.getvalue().decode("utf-8")))
+        st.session_state["wizard_step"] = 1
         st.rerun()
     st.divider()
     try:
@@ -370,12 +462,12 @@ with st.sidebar:
     st.caption("Concept design only. A registered (NEC) engineer must check the drawings before naksa pass.")
 
 st.title("Nepali House Drawing System")
-st.caption("Fill in the land and the house you want, then press **Design my house** on tab 3.")
-
-tab_land, tab_house, tab_run = st.tabs(["1. Land", "2. House", "3. Design and results"])
+wizard_step = int(st.session_state.setdefault("wizard_step", 1))
+st.caption(f"Step {wizard_step} of 3: Land → House → Design and results. Use Next to continue; required checks must pass first.")
+st.progress((wizard_step - 1) / 2)
 
 # ----------------------------------------------------------------------------- 1. land
-with tab_land:
+if wizard_step == 1:
     c1, c2, c3, c4 = st.columns(4)
     c1.text_input("Project name", key="name")
     c2.text_input("Owner", key="owner")
@@ -386,7 +478,9 @@ with tab_land:
              help="All lengths you type (sizes, points, road widths) are in these units. Switching converts "
                   "the lengths already typed.")
     c2.text_input("Area on lalpurja (optional)", key="plot_area_local", placeholder="0-5-0-0 ropani",
-                  help="ropani-aana-paisa-daam, or bigha-kattha-dhur ('0-1-5 bigha'). Used only as a check.")
+                  help="Use the land record's local system: ropani-aana-paisa-daam (Hill) or bigha-kattha-dhur "
+                       "(Terai), for example '0-5-0-0 ropani' or '0-1-5 bigha'. The dashboard checks it against "
+                       "the dimensions or surveyed corner points.")
     c3.slider("Direction of north (degrees, clockwise from up)", 0, 359, key="north_deg")
     st.radio("Plot shape", ["Rectangle", "Irregular (corner points)"], key="plot_type", horizontal=True)
 
@@ -457,24 +551,35 @@ with tab_land:
             st.pyplot(fig)
             if area:
                 msg = f"Plot area: **{area:.1f} m²** = **{m2_to_aana(area):.2f} aana**"
-                try:
-                    loc = parse_local_area(st.session_state["plot_area_local"])
-                except ValueError:
-                    loc = None
-                    msg += "  \n(could not read the lalpurja area - use e.g. 0-5-0-0 ropani)"
-                if loc:
-                    diff = (area - loc) / loc * 100
-                    msg += f"  \nLalpurja: {loc:.1f} m² ({diff:+.1f}%)"
-                st.markdown(msg)
+                local_text = st.session_state["plot_area_local"].strip()
+                if local_text:
+                    try:
+                        loc = parse_local_area(local_text)
+                        if not loc or loc <= 0:
+                            st.error("Enter a land-record area greater than zero.")
+                        else:
+                            diff = (area - loc) / loc * 100
+                            msg += f"  \nLand record: {loc:.1f} m² ({diff:+.1f}%)"
+                            st.markdown(msg)
+                            if abs(diff) > 5:
+                                st.error("Area mismatch exceeds 5%; Next is blocked until you check the units and plot measurements.")
+                            else:
+                                st.success("Plot and land-record areas agree within the 5% check tolerance.")
+                    except ValueError:
+                        st.error("Could not read the land-record area. Use formats like '0-5-0-0 ropani' "
+                                 "or '0-1-5 bigha'. Check whether your record uses the Hill or Terai area system.")
+                else:
+                    st.markdown(msg)
                 roads = [e for e in form_to_dict().get("edges", []) if e.get("kind") == "road"] or \
                     form_to_dict().get("roads", [])
                 if not roads:
                     st.warning("No road edge yet - mark at least one side as a road.")
         except Exception as ex:
             st.info(f"Preview appears when the land is filled in ({ex}).")
+    step_navigation(1, "Next: House details →", validate_land)
 
 # ----------------------------------------------------------------------------- 2. house
-with tab_house:
+elif wizard_step == 2:
     c1, c2, c3 = st.columns(3)
     c1.selectbox("Use of the building", ["residential", "mixed", "rental_flats"], key="use_type",
                  format_func={"residential": "Family house", "mixed": "Shops on ground floor + family above",
@@ -483,6 +588,9 @@ with tab_house:
                  format_func={"urban": "City house",
                               "village": "Village house (verandah, balcony, back kitchen door)"}.get)
     c3.selectbox("Rules (municipality)", municipalities(), key="municipality")
+    st.caption("Initial column size: 350 x 350 mm (400 x 400 mm for five-storey houses in both plans and ETABS). "
+               "NBC 105:2025 sets a 300 mm minimum dimension for covered seismic columns plus a 20 x beam-bar "
+               "diameter joint check. These are starting sizes; the final sections need structural analysis.")
     st.session_state.setdefault("seismic_zone", 0.35)
     st.session_state.setdefault("soil_type", "D")
     st.session_state.setdefault("importance", 1.0)
@@ -535,10 +643,19 @@ with tab_house:
     c2.selectbox("Finish", ["basic", "standard", "premium"], key="finish")
     c3.number_input("Budget (lakh NPR, 0 = no limit)", min_value=0.0, step=5.0, key="budget_lakh",
                     help="1 crore = 100 lakh")
+    step_navigation(2, "Next: Review and design →", validate_house)
 
 # ----------------------------------------------------------------------------- 3. run + results
-with tab_run:
+else:
+    step_navigation(3, None)
     if st.button("Design my house", type="primary"):
+        land_errors = validate_land()
+        house_errors = validate_house()
+        if land_errors or house_errors:
+            for error in land_errors + house_errors:
+                st.error(error)
+            st.info("Go back to the relevant step and correct these inputs before designing.")
+            st.stop()
         d = form_to_dict()
         OUT.mkdir(exist_ok=True)
         with st.status("The agents are designing your house (1 to 5 minutes)...", expanded=True) as status:

@@ -65,7 +65,7 @@ habitable_types: [study, living, master_bed, bed, guest_bed, family, dining, fla
 structure:                     # NBC 105 / NBC 205 practice (verify with analysis)
   max_span: 4.5                # m between column lines
   min_span: 3.0
-  column_size: 0.30            # m square, minimum (NBC 205: 300 x 300)
+  column_size: 0.35            # m square starting size; NBC 205:2024 low-rise reference (design-check NBC 105:2025 300 mm / 20db)
   max_plan_aspect: 3.0
   wall_thickness: 0.23
   analysis_required_above_storeys: 3   # soil test + seismic analysis for houses over 3 storeys

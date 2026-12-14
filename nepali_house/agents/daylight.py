@@ -19,7 +19,7 @@ class DaylightAgent(Agent):
     window_ratio = {"high": 0.20, "normal": 0.12}   # window area / floor area target
     window_height = 1.5
     vent_size = (0.6, 0.6)
-    end_clear = 0.45      # m of solid wall kept at each end: 300 mm column + 150 mm
+    end_clear_extra = 0.15  # solid wall beyond the column face
 
     @staticmethod
     def strategy(b):
@@ -150,6 +150,7 @@ class DaylightAgent(Agent):
         return ok
 
     def post(self, b):
+        end_clear = b.rules["structure"]["column_size"] / 2 + self.end_clear_extra
         x0, y0, x1, y1 = b.buildable
         ratio = self.window_ratio.get(b.brief.daylight, 0.12)
         if b.premium.get("daylight_ratio"):            # premium design: bigger windows
@@ -233,7 +234,7 @@ class DaylightAgent(Agent):
                 horiz = p0[1] == p1[1]
                 k = 0 if horiz else 1
                 lo, hi = sorted((p0[k], p1[k]))
-                lo, hi = lo + self.end_clear, hi - self.end_clear
+                lo, hi = lo + end_clear, hi - end_clear
                 stretches = [(lo, hi)]
                 blockers = []
                 if r.floor == 0 and b.entrance and b.entrance.get("room") == r.id:
