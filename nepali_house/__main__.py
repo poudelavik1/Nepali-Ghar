@@ -18,6 +18,8 @@ def main(argv=None):
                          "ETABS.exe or its folder (default: the newest ETABS installed)")
     ap.add_argument("--etabs-attach", action="store_true", help="use the ETABS that is already open")
     ap.add_argument("--etabs-run", action="store_true", help="run the analysis after building the ETABS model")
+    ap.add_argument("--etabs-load-standard", choices=("IS875", "NBC103"), default="IS875",
+                    help="ETABS gravity live-load basis: IS 875 (Part 2):1987 or project NBC 103")
     a = ap.parse_args(argv)
     if a.llm:
         from .agents.brief_llm import BriefAgent
@@ -45,7 +47,8 @@ def main(argv=None):
         try:
             exe = None if a.etabs_attach else resolve_etabs_exe(None if a.etabs == "auto" else a.etabs)
             print(f"Building the ETABS model{' in the open ETABS' if a.etabs_attach else f' with {exe}'} ...")
-            s = orch.build_etabs(b, a.out, exe=exe, attach=a.etabs_attach, run=a.etabs_run)
+            s = orch.build_etabs(b, a.out, exe=exe, attach=a.etabs_attach, run=a.etabs_run,
+                                 load_standard=a.etabs_load_standard)
             print(f"ETABS model: {s['path']}")
         except ETABSError as ex:
             print(f"ETABS model not built: {ex}")

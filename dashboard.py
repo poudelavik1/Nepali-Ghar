@@ -149,7 +149,7 @@ ETABS_LOC_FILE = OUT / "etabs_location.txt"
 
 def etabs_panel():
     """Build the designed house in ETABS through the ETABS API (needs ETABS installed and licensed)."""
-    from nepali_house.agents.etabs import ETABSError, find_etabs_installs, resolve_etabs_exe
+    from nepali_house.agents.etabs import ETABSError, ETABS_LOAD_STANDARDS, find_etabs_installs, resolve_etabs_exe
     st.subheader("ETABS model")
     found = find_etabs_installs()
     if "etabs_location" not in st.session_state:
@@ -161,6 +161,18 @@ def etabs_panel():
                        "(CSI API ETABS v1.chm) in that folder also works."
                        + (" Found on this computer: " + "; ".join(found) if found else " No ETABS found in "
                           "C:\\Program Files\\Computers and Structures."))
+    st.selectbox("ETABS gravity-load standard", list(ETABS_LOAD_STANDARDS),
+                 format_func=lambda key: ETABS_LOAD_STANDARDS[key], key="etabs_load_standard",
+                 help="IS 875 mode applies residential imposed loads, including a 3.0 kN/m² stair UDL and separate "
+                      "4.5 kN concentrated stair-load patches. The separate balcony-edge load and other special "
+                      "concentrated actions are not generated. NBC 105 seismic loads and combinations remain "
+                      "based on the project site settings.")
+    st.caption("The Indian option applies IS 875 residential dwelling loads where the table covers the room; "
+               "unlisted uses retain project load values. Balcony-edge and other special concentrated loads need "
+               "separate engineering review. Seismic coefficients and combinations remain NBC 105.")
+    st.caption("The ETABS model includes inclined stair waist slabs and landing slabs joined at floor elevations. "
+               "Column and stair base joints are fixed. Stair self-weight, step concrete, finish, and live loads "
+               "are assigned to the stair shells.")
     c1, c2, c3 = st.columns(3)
     c1.checkbox("Use the ETABS that is already open", key="etabs_attach",
                 help="Builds the model in the ETABS window you have open (its current model is replaced).")
@@ -168,9 +180,9 @@ def etabs_panel():
                                                            "first period. Adds a minute or two.")
     c3.checkbox("Show ETABS while building", key="etabs_visible")
     if st.button("Build ETABS model", help="Grids, storeys, M20 / HYSD500, sections with cracked stiffness, "
-                                           "columns, beams, slabs, wall / finish / live loads, NBC 105 seismic "
-                                           "loads (ULS and SLS, 0.1b eccentricity), mass source, modal case, "
-                                           "combinations and IS 456 design are put in and saved as .EDB."):
+                                           "columns, beams, floor slabs, the dog-legged staircase, fixed base "
+                                           "supports, stair loads, gravity loads, NBC 105 seismic loads, mass "
+                                           "source, modal case, combinations and IS 456 design are saved as .EDB."):
         orch, b = st.session_state["designed"]
         with st.status("Building the model in ETABS (about 1 to 3 minutes)...", expanded=True) as status:
             try:
@@ -180,7 +192,8 @@ def etabs_panel():
                     ETABS_LOC_FILE.write_text(exe, encoding="utf-8")
                     st.write(f"Starting {exe}")
                 s = orch.build_etabs(b, OUT, exe=exe, attach=attach, run=st.session_state.get("etabs_run", False),
-                                     visible=st.session_state.get("etabs_visible", False))
+                                     visible=st.session_state.get("etabs_visible", False),
+                                     load_standard=st.session_state.get("etabs_load_standard", "IS875"))
                 st.session_state["etabs_result"] = s
                 status.update(label="ETABS model built", state="complete")
             except ETABSError as ex:
@@ -192,10 +205,20 @@ def etabs_panel():
     s = st.session_state.get("etabs_result")
     if s:
         sz = s.get("seismic") or {}
-        st.success(f"Saved {s['path']}: {s['columns']} columns, {s['beams']} beams, {s['slabs']} slabs, "
-                   f"{s['line_loads']} wall loads"
-                   + (f"; seismic coefficient {sz['Cd_uls']:.3f} (ULS) / {sz['Cd_sls']:.3f} (SLS)" if sz else "")
-                   + (f"; first period from ETABS {s['T1_etabs']:.2f} s" if s.get("T1_etabs") else ""))
+        stair = s.get("stair", {})
+        summary = (f"Saved {s['path']}: {s['columns']} columns, {s['beams']} beams, {s['slabs']} floor slabs, "
+                   f"{stair.get('flights', 0)} stair flights / {stair.get('landings', 0)} landings, "
+                   f"{stair.get('shell_areas', 0)} stair shell areas, {s['base_fixed_supports']} fixed base joints. "
+                   f"Gravity loads: {ETABS_LOAD_STANDARDS.get(s.get('load_standard'), s.get('load_standard'))}; "
+                   f"stair {stair.get('udl_kn_m2', 0):.1f} kN/m² UDL")
+        if stair.get("point_load_kn"):
+            summary += f" + separate {stair['point_load_kn']:.1f} kN point-load patches"
+        summary += f"; {s['line_loads']} wall loads"
+        if sz:
+            summary += f"; seismic coefficient {sz['Cd_uls']:.3f} (ULS) / {sz['Cd_sls']:.3f} (SLS)"
+        if s.get("T1_etabs"):
+            summary += f"; first period from ETABS {s['T1_etabs']:.2f} s"
+        st.success(summary)
 
 
 def form_to_dict():

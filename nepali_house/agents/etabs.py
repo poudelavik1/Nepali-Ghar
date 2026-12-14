@@ -8,12 +8,12 @@ What goes into the model (units kN, m):
   * sections   : columns, beams (depth span / 12, min 350 mm), 125 mm slab; cracked-section modifiers
                  NBC 105 cl. 3.4 Table 3-1 (beams 0.35, columns 0.70, shear 0.40)
   * frame      : columns at every corner of a built bay (L / T / stepped footprints included), fixed at the base;
-                 beams on every edge of a built bay at every floor level; slabs per bay, none at the stair bay,
-                 light wells and the double-height bay (level 1); rigid diaphragm
+                 beams on every edge of a built bay at every floor level; floor slabs per bay, with stairs as
+                 inclined shell flights and landing shells connected to adjacent floor levels
   * loads      : Dead (self weight), SDL (floor / roof finish, false ceiling, brick walls drawn on each floor as beam
-                 line loads minus windows / doors, half-bay partitions, parapets), Live / LiveStorage / LiveRoof
-                 (by room use, NBC 103), EQX / EQY for ULS and SLS as NBC 105 user coefficients with +/- 0.1 b
-                 eccentricity (cl. 5.7)
+                 line loads minus windows / doors, half-bay partitions, parapets, stair waist and step loads),
+                 Live / LiveStorage / LiveRoof / LiveStair by room use (IS 875 or NBC 103), separate IS 875
+                 4.5 kN stair point-load pattern, EQX / EQY for ULS and SLS as NBC 105 user coefficients
   * mass       : self weight + SDL + 0.3 live + 0.6 storage live, roof live nil (NBC 105 cl. 5.2, Table 5-1)
   * cases      : Modal (12 modes) + linear static per pattern; NBC 105 cl. 3.6.1 combinations for ULS and SLS,
                  the ULS ones selected for concrete design; concrete design code IS 456:2000
@@ -36,6 +36,14 @@ CEILING = {"none": 0.0, "pvc": 0.10, "gypsum": 0.20, "wooden": 0.30}
 LIVE = {                           # kN/m2, NBC 103 style values for residential buildings
     "default": 2.0, "stair": 3.0, "lobby": 3.0, "passage": 3.0, "balcony": 3.0, "verandah": 3.0,
     "shop": 4.0, "godown": 5.0, "store": 2.5, "parking": 2.5, "open_terrace": 1.5, "roof": 1.5,
+}
+LIVE_IS875 = {                     # kN/m2, IS 875 (Part 2):1987, Table 1 (dwelling houses)
+    "default": 2.0, "toilet": 2.0, "stair": 3.0, "lobby": 3.0, "passage": 3.0,
+    "balcony": 3.0, "verandah": 3.0, "store": 3.0,
+}
+ETABS_LOAD_STANDARDS = {
+    "IS875": "IS 875 (Part 2):1987 - India",
+    "NBC103": "NBC 103 - Nepal",
 }
 OPEN_TYPES = {"verandah", "balcony", "open_terrace", "light_well"}
 DOOR_H, WIN_H = 2.1, 1.5
@@ -102,11 +110,14 @@ def _on(q0, q1, a, c, eps=1e-4):
     return lo - eps <= min(q0[0], q1[0]) and max(q0[0], q1[0]) <= hi + eps
 
 
-def structural_model(b):
+def structural_model(b, load_standard="IS875"):
     """The structural model of the designed building as plain data (no ETABS needed)."""
     from ..footprint import cells as built_cells
     from ..seismic import nbc105
+    if load_standard not in ETABS_LOAD_STANDARDS:
+        raise ETABSError(f"Unknown ETABS gravity load standard '{load_standard}'.")
     R, br, g = b.rules, b.brief, b.grid
+    live_values = {**LIVE, **LIVE_IS875} if load_standard == "IS875" else LIVE
     seis = nbc105(b)
     fh, nfl = R["floor_height"], br.floors
     built = built_cells(b)
@@ -216,10 +227,10 @@ def structural_model(b):
             x0, y0, x1, y1 = g.cell_rect(c)
             A = (x1 - x0) * (y1 - y0)
             sdl = ROOF_FINISH if is_roof else FLOOR_FINISH
-            live, pat = (LIVE["roof"], "LiveRoof") if is_roof else (LIVE["default"], "Live")
+            live, pat = (live_values["roof"], "LiveRoof") if is_roof else (live_values["default"], "Live")
             rs = [r for r in b.rooms_on(f) if r.cell == c] if not (is_roof and not br.terrace_floor) else []
             if rs:
-                live = max(LIVE.get(r.type, LIVE["default"]) for r in rs)
+                live = max(live_values.get(r.type, live_values["default"]) for r in rs)
                 if any(r.type == "godown" for r in rs):
                     pat = "LiveStorage"                 # storage: lambda 0.6 (NBC 105 Table 5-1)
                 elif is_roof and all(r.type == "open_terrace" for r in rs):
@@ -235,6 +246,121 @@ def structural_model(b):
                     sdl += GAMMA_BRICK * int_t * hp * Lp / A
             area_sdl.append((c, names[k], sdl))
             area_live.append((c, names[k], live, pat))
+
+    # Model the dog-legged stair inside its planned bay. The upper/lower landing shells sit at the same
+    # elevations as the floor slabs around the stair opening, so ETABS can join their shared joints.
+    stair_areas, stair_point_loads, stair_base_supports = [], [], []
+    stair_room = next((r for r in b.rooms if r.type == "stair" and r.cell == stair_cell and r.rect), None)
+    if stair_room and stair_cell is not None:
+        from .access import stair_geometry
+        geo = stair_geometry(b, stair_room)
+        x0, y0, x1, y1 = stair_room.rect
+        half_wall = ext_t / 2
+        x0, y0, x1, y1 = x0 + half_wall, y0 + half_wall, x1 - half_wall, y1 - half_wall
+        vertical = geo["vertical"]
+        if vertical:
+            length, width = y1 - y0, x1 - x0
+            pxy = (lambda t, s: (x0 + s, y0 + t)) if geo["floor_side"] == "bottom" \
+                else (lambda t, s: (x0 + s, y1 - t))
+        else:
+            length, width = x1 - x0, y1 - y0
+            pxy = (lambda t, s: (x0 + t, y0 + s)) if geo["floor_side"] == "left" \
+                else (lambda t, s: (x1 - t, y0 + s))
+
+        def stair_xyz(t, s, z):
+            px, py = pxy(t, s)
+            return (px - ox, py - oy, z)
+
+        landing = max((float(v) for v in getattr(b, "stair_landing", {}).values()), default=1.0)
+        mid_len = min(max(0.9, width / 2), 1.2)
+        landing = max(0.0, min(landing, length - mid_len - 0.5))
+        t_end, run = length - mid_len, length - mid_len - landing
+        if width <= 0 or run <= 0.5:
+            raise ETABSError("The planned stair bay is too small for structural stair flights and landings.")
+        landing_s = sorted({0.0, width / 2, width,
+                            width / 4 - 0.15, width / 4 + 0.15,
+                            3 * width / 4 - 0.15, 3 * width / 4 + 0.15})
+        if landing_s[0] < -1e-8 or landing_s[-1] > width + 1e-8 \
+                or any(landing_s[k + 1] - landing_s[k] <= 0 for k in range(len(landing_s) - 1)):
+            raise ETABSError("The stair width is too narrow for structural landings and the IS 875 load patch.")
+
+        # Floor-level landing in the stair opening, at Base and each full-floor slab elevation.
+        for level in range(nfl + 1):
+            if landing <= 0.05:
+                continue
+            z = level * fh
+            story = "Base" if level == 0 else names[level]
+            for si in range(len(landing_s) - 1):
+                s0, s1 = landing_s[si], landing_s[si + 1]
+                area = {"kind": "floor landing", "story": story, "z": z,
+                        "corners": [stair_xyz(0, s0, z), stair_xyz(landing, s0, z),
+                                    stair_xyz(landing, s1, z), stair_xyz(0, s1, z)],
+                        "sdl": FLOOR_FINISH, "live": live_values["stair"],
+                        "diaphragm": level > 0}
+                stair_areas.append(area)
+                if level == 0:
+                    stair_base_supports.extend(area["corners"])
+
+        if not stair_base_supports:
+            stair_base_supports.extend(stair_xyz(landing, s, 0.0) for s in
+                                       (0.0, width / 4 - 0.15, width / 4 + 0.15, width / 2))
+
+        risers = max(2, int(round(fh / 0.167)))
+        if risers % 2:
+            risers += 1
+        riser_h = fh / risers
+        qstep = 0.5 * riser_h * GAMMA_RCC + FLOOR_FINISH  # steps + finish per horizontal projected area
+        for level in range(nfl):
+            z0, z1 = level * fh, (level + 1) * fh
+            zm = (z0 + z1) / 2
+            half_rise = (z1 - z0) / 2
+            cos_slope = run / math.hypot(run, half_rise)
+            # Mid-landing between the two flights.
+            for si in range(len(landing_s) - 1):
+                s0, s1 = landing_s[si], landing_s[si + 1]
+                stair_areas.append({"kind": "mid landing", "story": names[level + 1], "z": zm,
+                                    "corners": [stair_xyz(t_end, s0, zm), stair_xyz(length, s0, zm),
+                                                stair_xyz(length, s1, zm), stair_xyz(t_end, s1, zm)],
+                                    "sdl": FLOOR_FINISH, "live": live_values["stair"], "diaphragm": False})
+
+            # Two inclined waist-slab shells per storey. The 3x3 mesh creates a 0.3 m square
+            # horizontal-projection panel at the centre of each flight for the IS 875 point-load case.
+            tm = (landing + t_end) / 2
+            for flight, s0, s1 in ((1, 0.0, width / 2), (2, width / 2, width)):
+                sm = (s0 + s1) / 2
+                t_edges = [landing, tm - 0.15, tm + 0.15, t_end]
+                s_edges = [s0, sm - 0.15, sm + 0.15, s1]
+                if any(t_edges[k + 1] - t_edges[k] <= 0 for k in range(3)) \
+                        or any(s_edges[k + 1] - s_edges[k] <= 0 for k in range(3)):
+                    raise ETABSError("The stair flight is too short or narrow for the IS 875 0.3 m load patch.")
+                for ti in range(3):
+                    for si in range(3):
+                        ta, tb = t_edges[ti], t_edges[ti + 1]
+                        sa, sb = s_edges[si], s_edges[si + 1]
+                        if flight == 1:
+                            za = z0 + (zm - z0) * (ta - landing) / run
+                            zb = z0 + (zm - z0) * (tb - landing) / run
+                        else:
+                            za = zm + (z1 - zm) * (t_end - ta) / run
+                            zb = zm + (z1 - zm) * (t_end - tb) / run
+                        area = {"kind": f"flight {flight}", "story": names[level + 1],
+                                "corners": [stair_xyz(ta, sa, za), stair_xyz(tb, sa, zb),
+                                            stair_xyz(tb, sb, zb), stair_xyz(ta, sb, za)],
+                                "sdl": qstep * cos_slope, "live": live_values["stair"] * cos_slope,
+                                "diaphragm": False}
+                        if load_standard == "IS875" and ti == 1 and si == 1:
+                            area["point_pattern"] = flight
+                            area["point_load_q"] = 50.0 * cos_slope  # 4.5 kN over 0.3 x 0.3 m projected area
+                        stair_areas.append(area)
+                if load_standard == "IS875":
+                    stair_point_loads.append(flight)
+
+    stair_point_loads = sorted(set(stair_point_loads))
+    stair_info = {"flights": 2 * nfl if stair_room else 0,
+                  "landings": (nfl + (nfl + 1 if landing > 0.05 else 0)) if stair_room else 0,
+                  "udl_kn_m2": live_values["stair"],
+                  "point_load_kn": 4.5 if load_standard == "IS875" and stair_point_loads else 0.0,
+                  "point_load_patches": 2 * nfl if load_standard == "IS875" and stair_room else 0}
     if mumty:
         area_sdl.append((stair_cell, "MUMTY", ROOF_FINISH))
         area_live.append((stair_cell, "MUMTY", 0.75, "LiveRoof"))
@@ -243,11 +369,18 @@ def structural_model(b):
     lam = seis["live"] if seis else 0.3
     lam_s = seis["live_storage"] if seis else 0.6
     lam_r = seis["roof_live_in_weight"] if seis else 0.0
-    LIVES = ["Live", "LiveStorage", "LiveRoof"]
+    LIVES = ["Live", "LiveStorage", "LiveRoof"] + (["LiveStair"] if stair_areas else [])
     EQ = [(f"EQ{d}-{ls}", d, ls) for ls in ("ULS", "SLS") for d in ("X", "Y")]
     dead = [("Dead", 1), ("SDL", 1)]
     live_l = [("Live", lam), ("LiveStorage", lam_s), ("LiveRoof", lam)]
+    if stair_areas:
+        live_l.append(("LiveStair", lam))
     combos = [("1.2DL+1.5LL", [("Dead", 1.2), ("SDL", 1.2)] + [(lv, 1.5) for lv in LIVES], True)]
+    if stair_point_loads:
+        for flight in stair_point_loads:
+            point_live = [lv for lv in LIVES if lv != "LiveStair"] + [f"LiveStairPoint{flight}"]
+            combos.append((f"1.2DL+1.5LL:Stair{flight}Point",
+                           [("Dead", 1.2), ("SDL", 1.2)] + [(lv, 1.5) for lv in point_live], True))
     for nm, d, ls in EQ:
         for sg, sn in ((1, "+"), (-1, "-")):
             combos.append((f"{ls}: DL+LL{sn}EQ{d}", dead + live_l + [(nm, sg)], ls == "ULS"))
@@ -260,8 +393,12 @@ def structural_model(b):
         "names": names, "mumty": mumty, "mh": mh, "stair_cell": stair_cell, "nodes": nodes, "segs": segs,
         "mumty_nodes": mumty_nodes, "mumty_segs": mumty_segs, "slabs": slabs, "col": col, "csec": csec,
         "depths": depths, "bsec": bsec, "span_of": span_of, "slab_t": slab_t, "line_loads": line_loads,
-        "area_sdl": area_sdl, "area_live": area_live, "seis": seis, "LIVES": LIVES, "EQ": EQ, "combos": combos,
-        "mass": [("SDL", 1), ("Live", lam), ("LiveStorage", lam_s), ("LiveRoof", lam_r)],
+        "area_sdl": area_sdl, "area_live": area_live, "stair_areas": stair_areas,
+        "stair_point_loads": stair_point_loads, "stair_base_supports": stair_base_supports,
+        "stair": stair_info, "load_standard": load_standard,
+        "seis": seis, "LIVES": LIVES, "EQ": EQ, "combos": combos,
+        "mass": [("SDL", 1), ("Live", lam), ("LiveStorage", lam_s), ("LiveRoof", lam_r)]
+                + ([("LiveStair", lam)] if stair_areas else []),
         "top_story": "MUMTY" if mumty else names[nfl],
         "cracked": seis["cracked"] if seis else {"beam": 0.35, "column": 0.70, "shear": 0.40},
         "code": R["structure"].get("concrete_design_code", "IS 456:2000"),
@@ -304,10 +441,11 @@ class ETABSAgent(Agent):
             raise ETABSError(f"{what}: ETABS rejected the table '{key}': {r[4][:400]}")
 
     # ------------------------------------------------------------------------------------------ build
-    def build(self, b, path, exe=None, attach=False, visible=False, run=False, keep_open=False):
+    def build(self, b, path, exe=None, attach=False, visible=False, run=False, keep_open=False,
+              load_standard="IS875"):
         """Build the model in ETABS and save it to `path` (.EDB). exe = ETABS.exe to start (None = newest installed);
         attach = use the ETABS that is already open. Returns a summary dict."""
-        S = structural_model(b)
+        S = structural_model(b, load_standard=load_standard)
         helper = self._helper()
         started = False
         if attach:
@@ -330,11 +468,17 @@ class ETABSAgent(Agent):
         try:
             summary = self._model(E.SapModel, S, os.path.abspath(path), run)
             summary["exe"] = exe if not attach else "(attached)"
+            stair = summary["stair"]
+            stair_note = (f"; stair {stair['flights']} flights / {stair['landings']} landings, "
+                          f"{stair['udl_kn_m2']:.1f} kN/m² live UDL")
+            if stair["point_load_kn"]:
+                stair_note += f" and {stair['point_load_kn']:.1f} kN point load per flight"
             self.say(b, f"ETABS model built through the API and saved: {summary['path']} - {summary['columns']} "
-                        f"columns, {summary['beams']} beams, {summary['slabs']} slabs, {summary['line_loads']} wall "
-                        f"loads; seismic Cd {S['seis']['Cd_uls']:.3f} / {S['seis']['Cd_sls']:.3f}"
-                        + (f"; analysed, first period {summary['T1_etabs']:.3f} s" if summary.get("T1_etabs") else "")
-                        if S["seis"] else ".")
+                        f"columns, {summary['beams']} beams, {summary['slabs']} floor slabs, "
+                        f"{summary['line_loads']} wall loads, {summary['base_fixed_supports']} fixed base joints; "
+                        f"{ETABS_LOAD_STANDARDS[S['load_standard']]} gravity loads{stair_note}; "
+                        f"seismic Cd {S['seis']['Cd_uls']:.3f} / {S['seis']['Cd_sls']:.3f}"
+                        + (f"; analysed, first period {summary['T1_etabs']:.3f} s" if summary.get("T1_etabs") else ""))
             b.etabs = summary
             return summary
         finally:
@@ -398,6 +542,7 @@ class ETABSAgent(Agent):
         slab = f"S{round(S['slab_t'] * 1000)}"
         ok(M.PropArea.SetSlab(slab, SLAB, SHELL_THIN, "M20", S["slab_t"]), "slab property")
         ok(M.PropArea.SetSlab("S100", SLAB, SHELL_THIN, "M20", 0.1), "mumty slab property")
+        ok(M.PropArea.SetSlab("StairWaist", SLAB, SHELL_THIN, "M20", S["slab_t"]), "stair waist slab property")
         if M.Diaphragm.SetDiaphragm("D1", False) != 0:           # the template model may already have D1
             ok(M.Diaphragm.SetDiaphragm("D2", False), "rigid diaphragm")
             diaph = "D2" if "D1" not in list(M.Diaphragm.GetNameList(0, [])[1]) else "D1"
@@ -409,6 +554,7 @@ class ETABSAgent(Agent):
         Y = lambda n: ys[n[1]]
         beam_name, area_name = {}, {}
         ncol = nbeam = 0
+        base_fixed = set()
         levels = [(S["names"][k], z_of[S["names"][k - 1]] if k > 1 else 0.0) for k in range(1, S["nfl"] + 1)]
         if S["mumty"]:
             levels.append(("MUMTY", z_of[S["names"][S["nfl"]]]))
@@ -426,6 +572,7 @@ class ETABSAgent(Agent):
                         x_, y_, zp, r = M.PointObj.GetCoordCartesian(p, 0, 0, 0)
                         if abs(zp) < 1e-6:
                             ok(M.PointObj.SetRestraint(p, [True] * 6), "base restraint")
+                            base_fixed.add(p)
             for s in segs:
                 nm, r = M.FrameObj.AddByCoord(X(s[0]), Y(s[0]), z1, X(s[1]), Y(s[1]), z1, "",
                                               S["bsec"](beam_depth(S["span_of"](s))), f"B{s[0][0]}{s[0][1]}{s[1][0]}{s[1][1]}_{story}")
@@ -448,11 +595,28 @@ class ETABSAgent(Agent):
             area_name[(c, story)] = nm
             nslab += 1
 
+        # Inclined flight shells, mid-landings, and level landings. Landing edge coordinates match the
+        # neighboring floor slabs and perimeter beams so the stair is connected through the storeys.
+        stair_area_names = []
+        for idx, area in enumerate(S["stair_areas"]):
+            pts = area["corners"]
+            r = M.AreaObj.AddByCoord(4, [p[0] for p in pts], [p[1] for p in pts], [p[2] for p in pts],
+                                     "", "StairWaist", f"Stair{idx + 1}")
+            ok(r, f"stair {area['kind']} {idx + 1}")
+            nm = r[3]
+            if area.get("diaphragm"):
+                ok(M.AreaObj.SetDiaphragm(nm, diaph), "stair floor landing diaphragm")
+            stair_area_names.append((nm, area))
+
         # load patterns (a blank model already has Dead and Live)
         n_p, pats, r = M.LoadPatterns.GetNameList(0, [])
         pats = list(pats)
         want = [("Dead", LP_DEAD, 1), ("SDL", LP_SUPERDEAD, 0), ("Live", LP_LIVE, 0), ("LiveStorage", LP_LIVE, 0),
-                ("LiveRoof", LP_LIVE, 0)] + [(e[0], LP_QUAKE, 0) for e in S["EQ"]]
+                ("LiveRoof", LP_LIVE, 0)]
+        if S["stair_areas"]:
+            want.append(("LiveStair", LP_LIVE, 0))
+        want += [(f"LiveStairPoint{flight}", LP_LIVE, 0) for flight in S["stair_point_loads"]]
+        want += [(e[0], LP_QUAKE, 0) for e in S["EQ"]]
         for nm, t, sw in want:
             if nm in pats:
                 ok(M.LoadPatterns.SetLoadType(nm, t), f"pattern {nm}")
@@ -485,6 +649,28 @@ class ETABSAgent(Agent):
         for c, story, q, pat in S["area_live"]:
             if (c, story) in area_name:
                 ok(M.AreaObj.SetLoadUniform(area_name[(c, story)], pat, q, DIR_GRAVITY), f"live load {c}")
+        for nm, area in stair_area_names:
+            ok(M.AreaObj.SetLoadUniform(nm, "SDL", area["sdl"], DIR_GRAVITY), f"stair dead load {area['kind']}")
+            ok(M.AreaObj.SetLoadUniform(nm, "LiveStair", area["live"], DIR_GRAVITY),
+               f"stair live load {area['kind']}")
+            if "point_pattern" in area:
+                pat = f"LiveStairPoint{area['point_pattern']}"
+                ok(M.AreaObj.SetLoadUniform(nm, pat, area["point_load_q"], DIR_GRAVITY),
+                   f"IS 875 stair 0.3 m point-load patch, flight {area['point_pattern']}")
+        if S["stair_base_supports"]:
+            npt, pnames, r = M.PointObj.GetNameList(0, [])
+            ok(r, "list stair/base joints")
+            coords = {}
+            for p in pnames:
+                x, y, z, r = M.PointObj.GetCoordCartesian(p, 0, 0, 0)
+                ok(r, f"read stair/base joint {p}")
+                coords.setdefault((round(x, 4), round(y, 4), round(z, 4)), []).append(p)
+            for xyz in S["stair_base_supports"]:
+                candidates = coords.get(tuple(round(v, 4) for v in xyz), [])
+                if len(candidates) != 1:
+                    raise ETABSError(f"Stair base support at {xyz} did not resolve to one merged ETABS joint.")
+                ok(M.PointObj.SetRestraint(candidates[0], [True] * 6), "fixed stair base support")
+                base_fixed.add(candidates[0])
 
         # mass source: self weight + SDL + lambda live, roof live nil (NBC 105 cl. 5.2)
         rows = [["MsSrc1", "Yes", "Yes", "No", "Yes", "Yes", "Yes", "Yes", "No", "0", "0", pat, f"{sf}"]
@@ -508,6 +694,8 @@ class ETABSAgent(Agent):
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         ok(M.File.Save(path), f"save {path}")
         out = {"path": path, "columns": ncol, "beams": nbeam, "slabs": nslab, "line_loads": len(S["line_loads"]),
+               "stair": {**S["stair"], "shell_areas": len(stair_area_names)},
+               "base_fixed_supports": len(base_fixed), "load_standard": S["load_standard"],
                "column": S["csec"], "beam_sections": [S["bsec"](d) for d in S["depths"]], "seismic": S["seis"]}
         if run:
             ok(M.Analyze.RunAnalysis(), "run analysis")

@@ -386,9 +386,10 @@ class Orchestrator:
         doc.saveas(str(path))
         return path
 
-    def build_etabs(self, b, out_dir, exe=None, attach=False, run=False, visible=False):
+    def build_etabs(self, b, out_dir, exe=None, attach=False, run=False, visible=False, load_standard="IS875"):
         """Build the same building in ETABS through the ETABS API and save <name>.EDB in out_dir.
         Needs ETABS installed (and licensed) on this computer; raises ETABSError with a plain message if not."""
         from .agents.etabs import ETABSAgent
         path = Path(out_dir) / f"{b.brief.name.replace(' ', '_')}.EDB"
-        return ETABSAgent().build(b, str(path), exe=exe, attach=attach, run=run, visible=visible)
+        return ETABSAgent().build(b, str(path), exe=exe, attach=attach, run=run, visible=visible,
+                                  load_standard=load_standard)
