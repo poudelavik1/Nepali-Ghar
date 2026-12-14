@@ -247,9 +247,10 @@ def structural_model(b, load_standard="IS875"):
             area_sdl.append((c, names[k], sdl))
             area_live.append((c, names[k], live, pat))
 
-    # Model the dog-legged stair inside its planned bay. The upper/lower landing shells sit at the same
-    # elevations as the floor slabs around the stair opening, so ETABS can join their shared joints.
+    # Model the dog-legged stair inside its planned bay. Landing outside edges extend to column
+    # grid lines, and mid-height support columns are split so the landing shells share real joints.
     stair_areas, stair_point_loads, stair_base_supports = [], [], []
+    stair_support_columns = set()
     stair_room = next((r for r in b.rooms if r.type == "stair" and r.cell == stair_cell and r.rect), None)
     if stair_room and stair_cell is not None:
         from .access import stair_geometry
@@ -271,12 +272,43 @@ def structural_model(b, load_standard="IS875"):
             px, py = pxy(t, s)
             return (px - ox, py - oy, z)
 
+        cell_i, cell_j = stair_cell
+        cell_columns = [(g.xs[cell_i + di] - ox, g.ys[cell_j + dj] - oy)
+                        for di, dj in ((0, 0), (1, 0), (1, 1), (0, 1))]
+        s_start, s_end = stair_xyz(0, 0, 0), stair_xyz(0, width, 0)
+        sx, sy = s_end[0] - s_start[0], s_end[1] - s_start[1]
+        pair_candidates = []
+        for ai, a in enumerate(cell_columns):
+            for c in cell_columns[ai + 1:]:
+                dx, dy = c[0] - a[0], c[1] - a[1]
+                if (abs(dx) <= 1e-7 if abs(sx) <= 1e-7 else abs(dy) <= 1e-7):
+                    pair_candidates.append((a, c))
+
+        def support_pair(t):
+            midpoint = stair_xyz(t, width / 2, 0)
+            a, c = min(pair_candidates, key=lambda pair:
+                       math.dist(((pair[0][0] + pair[1][0]) / 2,
+                                  (pair[0][1] + pair[1][1]) / 2), midpoint[:2]))
+            if (c[0] - a[0]) * sx + (c[1] - a[1]) * sy < 0:
+                a, c = c, a
+            stair_support_columns.update((a, c))
+            return a, c
+
+        floor_support_pair = support_pair(0.0)
+
         landing = max((float(v) for v in getattr(b, "stair_landing", {}).values()), default=1.0)
         mid_len = min(max(0.9, width / 2), 1.2)
         landing = max(0.0, min(landing, length - mid_len - 0.5))
         t_end, run = length - mid_len, length - mid_len - landing
         if width <= 0 or run <= 0.5:
             raise ETABSError("The planned stair bay is too small for structural stair flights and landings.")
+        mid_support_pair = support_pair(length)
+
+        def landing_xyz(t, s, z):
+            pair = floor_support_pair if abs(t) <= 1e-8 else mid_support_pair
+            u = min(1.0, max(0.0, s / width))
+            return (pair[0][0] + (pair[1][0] - pair[0][0]) * u,
+                    pair[0][1] + (pair[1][1] - pair[0][1]) * u, z)
         landing_s = sorted({0.0, width / 2, width,
                             width / 4 - 0.15, width / 4 + 0.15,
                             3 * width / 4 - 0.15, 3 * width / 4 + 0.15})
@@ -293,8 +325,8 @@ def structural_model(b, load_standard="IS875"):
             for si in range(len(landing_s) - 1):
                 s0, s1 = landing_s[si], landing_s[si + 1]
                 area = {"kind": "floor landing", "story": story, "z": z,
-                        "corners": [stair_xyz(0, s0, z), stair_xyz(landing, s0, z),
-                                    stair_xyz(landing, s1, z), stair_xyz(0, s1, z)],
+                        "corners": [landing_xyz(0, s0, z), stair_xyz(landing, s0, z),
+                                    stair_xyz(landing, s1, z), landing_xyz(0, s1, z)],
                         "sdl": FLOOR_FINISH, "live": live_values["stair"],
                         "diaphragm": level > 0}
                 stair_areas.append(area)
@@ -319,8 +351,8 @@ def structural_model(b, load_standard="IS875"):
             for si in range(len(landing_s) - 1):
                 s0, s1 = landing_s[si], landing_s[si + 1]
                 stair_areas.append({"kind": "mid landing", "story": names[level + 1], "z": zm,
-                                    "corners": [stair_xyz(t_end, s0, zm), stair_xyz(length, s0, zm),
-                                                stair_xyz(length, s1, zm), stair_xyz(t_end, s1, zm)],
+                                    "corners": [stair_xyz(t_end, s0, zm), landing_xyz(length, s0, zm),
+                                                landing_xyz(length, s1, zm), stair_xyz(t_end, s1, zm)],
                                     "sdl": FLOOR_FINISH, "live": live_values["stair"], "diaphragm": False})
 
             # Two inclined waist-slab shells per storey. The 3x3 mesh creates a 0.3 m square
@@ -358,6 +390,7 @@ def structural_model(b, load_standard="IS875"):
     stair_point_loads = sorted(set(stair_point_loads))
     stair_info = {"flights": 2 * nfl if stair_room else 0,
                   "landings": (nfl + (nfl + 1 if landing > 0.05 else 0)) if stair_room else 0,
+                  "column_joints": (2 * nfl + (2 * (nfl + 1) if landing > 0.05 else 0)) if stair_room else 0,
                   "udl_kn_m2": live_values["stair"],
                   "point_load_kn": 4.5 if load_standard == "IS875" and stair_point_loads else 0.0,
                   "point_load_patches": 2 * nfl if load_standard == "IS875" and stair_room else 0}
@@ -395,6 +428,7 @@ def structural_model(b, load_standard="IS875"):
         "depths": depths, "bsec": bsec, "span_of": span_of, "slab_t": slab_t, "line_loads": line_loads,
         "area_sdl": area_sdl, "area_live": area_live, "stair_areas": stair_areas,
         "stair_point_loads": stair_point_loads, "stair_base_supports": stair_base_supports,
+        "stair_support_columns": stair_support_columns,
         "stair": stair_info, "load_standard": load_standard,
         "seis": seis, "LIVES": LIVES, "EQ": EQ, "combos": combos,
         "mass": [("SDL", 1), ("Live", lam), ("LiveStorage", lam_s), ("LiveRoof", lam_r)]
@@ -470,6 +504,7 @@ class ETABSAgent(Agent):
             summary["exe"] = exe if not attach else "(attached)"
             stair = summary["stair"]
             stair_note = (f"; stair {stair['flights']} flights / {stair['landings']} landings, "
+                          f"{stair['column_joints']} joints connected to columns, "
                           f"{stair['udl_kn_m2']:.1f} kN/m² live UDL")
             if stair["point_load_kn"]:
                 stair_note += f" and {stair['point_load_kn']:.1f} kN point load per flight"
@@ -562,17 +597,25 @@ class ETABSAgent(Agent):
             z1 = z_of[story]
             nodes = S["mumty_nodes"] if story == "MUMTY" else S["nodes"]
             segs = S["mumty_segs"] if story == "MUMTY" else S["segs"]
+            support_columns = {tuple(round(v, 5) for v in xy) for xy in S["stair_support_columns"]}
             for n in nodes:
-                nm, r = M.FrameObj.AddByCoord(X(n), Y(n), z0, X(n), Y(n), z1, "", csec, f"C{n[0]}_{n[1]}_{story}")
-                ok(r, f"column at {n} {story}")
-                ncol += 1
-                if z0 == 0.0:                          # fixed base
-                    p1, p2, r = M.FrameObj.GetPoints(nm, "", "")
-                    for p in (p1, p2):
-                        x_, y_, zp, r = M.PointObj.GetCoordCartesian(p, 0, 0, 0)
-                        if abs(zp) < 1e-6:
-                            ok(M.PointObj.SetRestraint(p, [True] * 6), "base restraint")
-                            base_fixed.add(p)
+                xy = (round(X(n), 5), round(Y(n), 5))
+                zcuts = [z0, z1]
+                if story != "MUMTY" and xy in support_columns and S["stair_areas"]:
+                    zcuts.insert(1, (z0 + z1) / 2)
+                for seg_i, (za, zb) in enumerate(zip(zcuts, zcuts[1:])):
+                    suffix = f"_{seg_i + 1}" if len(zcuts) > 2 else ""
+                    nm, r = M.FrameObj.AddByCoord(X(n), Y(n), za, X(n), Y(n), zb, "", csec,
+                                                  f"C{n[0]}_{n[1]}_{story}{suffix}")
+                    ok(r, f"column at {n} {story}{suffix}")
+                    ncol += 1
+                    if abs(za) < 1e-6:             # fixed base
+                        p1, p2, r = M.FrameObj.GetPoints(nm, "", "")
+                        for p in (p1, p2):
+                            x_, y_, zp, r = M.PointObj.GetCoordCartesian(p, 0, 0, 0)
+                            if abs(zp) < 1e-6:
+                                ok(M.PointObj.SetRestraint(p, [True] * 6), "base restraint")
+                                base_fixed.add(p)
             for s in segs:
                 nm, r = M.FrameObj.AddByCoord(X(s[0]), Y(s[0]), z1, X(s[1]), Y(s[1]), z1, "",
                                               S["bsec"](beam_depth(S["span_of"](s))), f"B{s[0][0]}{s[0][1]}{s[1][0]}{s[1][1]}_{story}")

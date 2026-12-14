@@ -170,9 +170,10 @@ def etabs_panel():
     st.caption("The Indian option applies IS 875 residential dwelling loads where the table covers the room; "
                "unlisted uses retain project load values. Balcony-edge and other special concentrated loads need "
                "separate engineering review. Seismic coefficients and combinations remain NBC 105.")
-    st.caption("The ETABS model includes inclined stair waist slabs and landing slabs joined at floor elevations. "
-               "Column and stair base joints are fixed. Stair self-weight, step concrete, finish, and live loads "
-               "are assigned to the stair shells.")
+    st.caption("The stair landing edges meet the column grid directly. Mid-height support columns are split at "
+               "the landing elevations so those stair shells share joints with the columns. Column and stair "
+               "base joints are fixed. Stair self-weight, step concrete, finish, and live loads are assigned "
+               "to the stair shells.")
     c1, c2, c3 = st.columns(3)
     c1.checkbox("Use the ETABS that is already open", key="etabs_attach",
                 help="Builds the model in the ETABS window you have open (its current model is replaced).")
@@ -208,6 +209,7 @@ def etabs_panel():
         stair = s.get("stair", {})
         summary = (f"Saved {s['path']}: {s['columns']} columns, {s['beams']} beams, {s['slabs']} floor slabs, "
                    f"{stair.get('flights', 0)} stair flights / {stair.get('landings', 0)} landings, "
+                   f"{stair.get('column_joints', 0)} stair-column joints, "
                    f"{stair.get('shell_areas', 0)} stair shell areas, {s['base_fixed_supports']} fixed base joints. "
                    f"Gravity loads: {ETABS_LOAD_STANDARDS.get(s.get('load_standard'), s.get('load_standard'))}; "
                    f"stair {stair.get('udl_kn_m2', 0):.1f} kN/m² UDL")
