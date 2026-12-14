@@ -13,8 +13,11 @@ def main(argv=None):
     ap.add_argument("-o", "--out", default="out")
     ap.add_argument("--llm", action="store_true", help="parse a free-text brief with Claude (needs ANTHROPIC_API_KEY)")
     ap.add_argument("--png", action="store_true", help="also render PNG previews")
-    ap.add_argument("--etabs-version", default=None,
-                    help="ETABS version for the .e2k model: 9.7, 16, 17, 18, 19, 20, 21 (default) or 22")
+    ap.add_argument("--etabs", nargs="?", const="auto", default=None, metavar="ETABS.exe",
+                    help="also build the model in ETABS through the ETABS API and save <name>.EDB; give the path of "
+                         "ETABS.exe or its folder (default: the newest ETABS installed)")
+    ap.add_argument("--etabs-attach", action="store_true", help="use the ETABS that is already open")
+    ap.add_argument("--etabs-run", action="store_true", help="run the analysis after building the ETABS model")
     a = ap.parse_args(argv)
     if a.llm:
         from .agents.brief_llm import BriefAgent
@@ -25,14 +28,6 @@ def main(argv=None):
         except BriefError as ex:
             print(ex)
             return 1
-    if a.etabs_version:
-        from .agents.etabs import etabs_profile
-        try:
-            etabs_profile(a.etabs_version)
-        except ValueError as ex:
-            print(ex)
-            return 1
-        brief.etabs_version = a.etabs_version
     orch = Orchestrator(brief)
     b = orch.run()
     for line in b.log:
@@ -45,8 +40,15 @@ def main(argv=None):
               + "\n".join(f"  - {m}" for m in orch.advice(b)) + f"\nFull details: {rep}")
         return 1
     dxf = orch.draw(b, a.out)
-    if dxf.with_suffix(".e2k").exists():
-        print(f"ETABS model: {dxf.with_suffix('.e2k')}")
+    if a.etabs or a.etabs_attach:
+        from .agents.etabs import ETABSError, resolve_etabs_exe
+        try:
+            exe = None if a.etabs_attach else resolve_etabs_exe(None if a.etabs == "auto" else a.etabs)
+            print(f"Building the ETABS model{' in the open ETABS' if a.etabs_attach else f' with {exe}'} ...")
+            s = orch.build_etabs(b, a.out, exe=exe, attach=a.etabs_attach, run=a.etabs_run)
+            print(f"ETABS model: {s['path']}")
+        except ETABSError as ex:
+            print(f"ETABS model not built: {ex}")
     if b.errors():
         print("\nDrawn, but some rules are not met. What you can change:\n"
               + "\n".join(f"  - {m}" for m in orch.advice(b)))

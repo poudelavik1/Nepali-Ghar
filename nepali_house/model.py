@@ -52,7 +52,6 @@ class Brief:
     seismic_zone: float = 0.0            # NBC 105 zone factor Z for the site (0 = rule file), Table 4-5
     soil_type: str = ""                  # NBC 105 soil type A | B | C | D ("" = rule file), cl. 4.1.3
     importance: float = 0.0              # NBC 105 importance factor I (0 = rule file), Table 4-6
-    etabs_version: str = ""              # ETABS version the .e2k is written for: 9.7 | 16 ... 22 ("" = 21)
 
     @property
     def parking_mode(self):

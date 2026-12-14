@@ -5,4 +5,5 @@ pyyaml
 matplotlib
 streamlit>=1.40
 pandas
+comtypes; sys_platform == "win32"   # ETABS API (ETABS model)
 # optional: anthropic  (for --llm brief parsing)

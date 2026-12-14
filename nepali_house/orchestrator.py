@@ -96,12 +96,6 @@ def _check_lengths(d):
             probs.append(f"{label}: road type must be one of {', '.join(ROAD_TYPES)} (not '{t}').")
         if t == "highway" and (_number(r.get("row")) or 0) <= 0 and _number(r.get("setback")) is None:
             probs.append(f"{label} is a highway: enter its right-of-way (RoW) from the Department of Roads.")
-    if d.get("etabs_version") not in (None, ""):
-        from .agents.etabs import etabs_profile, ETABS_VERSIONS
-        try:
-            etabs_profile(d["etabs_version"])
-        except ValueError:
-            probs.append(f"etabs_version must be one of {', '.join(ETABS_VERSIONS)} (not '{d['etabs_version']}').")
     if str(d.get("soil_type") or "D").upper() not in ("A", "B", "C", "D"):
         probs.append(f"soil_type must be A, B, C or D (NBC 105 cl. 4.1.3), not '{d.get('soil_type')}'.")
     z = _number(d.get("seismic_zone"))
@@ -121,6 +115,7 @@ def brief_from_dict(d):
     """Brief from a plain dict (house file or dashboard form). Lengths are in d['units'] (m or ft)."""
     import copy
     d = copy.deepcopy(d)
+    d.pop("etabs_version", None)         # old house files: the .e2k export was replaced by the ETABS API (v0.13)
     _check_lengths(d)
     # units: every length in the brief is in these units (m or ft); converted to metres here
     u = str(d.pop("units", "m")).lower()
@@ -389,9 +384,11 @@ class Orchestrator:
         ElevationAgent().run(b, doc.modelspace(), origin_y=-30.0)
         self._check_no_nan(doc)
         doc.saveas(str(path))
-        try:                                   # ETABS text model of the same building, next to the drawing
-            from .agents.etabs import ETABSAgent
-            ETABSAgent().write(b, str(path.with_suffix(".e2k")))
-        except Exception as ex:                # the drawing must not be lost because of the model export
-            b.add_issue("ETABSAgent", "warning", f"ETABS model (.e2k) could not be written: {ex}")
         return path
+
+    def build_etabs(self, b, out_dir, exe=None, attach=False, run=False, visible=False):
+        """Build the same building in ETABS through the ETABS API and save <name>.EDB in out_dir.
+        Needs ETABS installed (and licensed) on this computer; raises ETABSError with a plain message if not."""
+        from .agents.etabs import ETABSAgent
+        path = Path(out_dir) / f"{b.brief.name.replace(' ', '_')}.EDB"
+        return ETABSAgent().build(b, str(path), exe=exe, attach=attach, run=run, visible=visible)

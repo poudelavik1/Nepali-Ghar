@@ -91,7 +91,6 @@ def load_into_state(d):
     s["seismic_zone"] = float(d.get("seismic_zone") or 0.35)
     s["soil_type"] = str(d.get("soil_type") or "D").upper()
     s["importance"] = float(d.get("importance") or 1.0)
-    s["etabs_version"] = str(d.get("etabs_version") or "21")
     s["budget_lakh"] = float(d.get("budget_npr", 0) or 0) / 1e5
 
 
@@ -104,7 +103,7 @@ if "loaded" not in st.session_state:
 KEEP = ["name", "owner", "plot_kitta", "ward", "plot_area_local", "units", "north_deg", "plot_type", "plot_width",
         "plot_depth", "use_type", "style", "municipality", "floors", "bedrooms", "terrace_floor", "parking", "garden",
         "vastu_mode", "daylight", "kitchen_style", "ceiling", "finish", "budget_lakh", "design_level",
-        "daylight_strategy", "footprint", "seismic_zone", "soil_type", "importance", "etabs_version"]
+        "daylight_strategy", "footprint", "seismic_zone", "soil_type", "importance"]
 for _k in KEEP:
     if _k in st.session_state:
         st.session_state[_k] = st.session_state[_k]
@@ -145,6 +144,60 @@ def convert_units():
     st.toast(f"Lengths converted from {old} to {new}.")
 
 
+ETABS_LOC_FILE = OUT / "etabs_location.txt"
+
+
+def etabs_panel():
+    """Build the designed house in ETABS through the ETABS API (needs ETABS installed and licensed)."""
+    from nepali_house.agents.etabs import ETABSError, find_etabs_installs, resolve_etabs_exe
+    st.subheader("ETABS model")
+    found = find_etabs_installs()
+    if "etabs_location" not in st.session_state:
+        saved = ETABS_LOC_FILE.read_text(encoding="utf-8").strip() if ETABS_LOC_FILE.exists() else ""
+        st.session_state["etabs_location"] = saved or (found[0] if found else "")
+    st.text_input("ETABS location (ETABS.exe, or the ETABS folder with the API)", key="etabs_location",
+                  help="The program is driven through the ETABS API (ETABSv1). Paste the path of ETABS.exe or its "
+                       "folder, e.g. C:\\Program Files\\Computers and Structures\\ETABS 21. The API help file "
+                       "(CSI API ETABS v1.chm) in that folder also works."
+                       + (" Found on this computer: " + "; ".join(found) if found else " No ETABS found in "
+                          "C:\\Program Files\\Computers and Structures."))
+    c1, c2, c3 = st.columns(3)
+    c1.checkbox("Use the ETABS that is already open", key="etabs_attach",
+                help="Builds the model in the ETABS window you have open (its current model is replaced).")
+    c2.checkbox("Run the analysis", key="etabs_run", help="Runs the analysis after building and reports the "
+                                                           "first period. Adds a minute or two.")
+    c3.checkbox("Show ETABS while building", key="etabs_visible")
+    if st.button("Build ETABS model", help="Grids, storeys, M20 / HYSD500, sections with cracked stiffness, "
+                                           "columns, beams, slabs, wall / finish / live loads, NBC 105 seismic "
+                                           "loads (ULS and SLS, 0.1b eccentricity), mass source, modal case, "
+                                           "combinations and IS 456 design are put in and saved as .EDB."):
+        orch, b = st.session_state["designed"]
+        with st.status("Building the model in ETABS (about 1 to 3 minutes)...", expanded=True) as status:
+            try:
+                attach = st.session_state.get("etabs_attach", False)
+                exe = None if attach else resolve_etabs_exe(st.session_state["etabs_location"])
+                if exe:
+                    ETABS_LOC_FILE.write_text(exe, encoding="utf-8")
+                    st.write(f"Starting {exe}")
+                s = orch.build_etabs(b, OUT, exe=exe, attach=attach, run=st.session_state.get("etabs_run", False),
+                                     visible=st.session_state.get("etabs_visible", False))
+                st.session_state["etabs_result"] = s
+                status.update(label="ETABS model built", state="complete")
+            except ETABSError as ex:
+                status.update(label="ETABS model not built", state="error")
+                st.error(str(ex))
+            except Exception as ex:
+                status.update(label=f"ETABS error: {ex}", state="error")
+                st.exception(ex)
+    s = st.session_state.get("etabs_result")
+    if s:
+        sz = s.get("seismic") or {}
+        st.success(f"Saved {s['path']}: {s['columns']} columns, {s['beams']} beams, {s['slabs']} slabs, "
+                   f"{s['line_loads']} wall loads"
+                   + (f"; seismic coefficient {sz['Cd_uls']:.3f} (ULS) / {sz['Cd_sls']:.3f} (SLS)" if sz else "")
+                   + (f"; first period from ETABS {s['T1_etabs']:.2f} s" if s.get("T1_etabs") else ""))
+
+
 def form_to_dict():
     """Widgets -> house-file dict (same format as MY_HOUSE.yaml / MY_IRREGULAR_PLOT.yaml)."""
     s = st.session_state
@@ -182,7 +235,7 @@ def form_to_dict():
         d["edges"] = edges
     for k in ("use_type", "style", "municipality", "floors", "terrace_floor", "bedrooms", "parking", "garden",
               "vastu_mode", "daylight", "kitchen_style", "ceiling", "finish", "design_level",
-              "daylight_strategy", "footprint", "seismic_zone", "soil_type", "importance", "etabs_version"):
+              "daylight_strategy", "footprint", "seismic_zone", "soil_type", "importance"):
         d[k] = s[k]
     d["budget_npr"] = int(round(float(s["budget_lakh"]) * 1e5))
     return d
@@ -417,13 +470,6 @@ with tab_house:
                       "(Table 4-4).")
     c3.selectbox("Importance factor I (NBC 105 Table 4-6)", [1.0, 1.25, 1.5], key="importance",
                  help="1.0 ordinary houses; 1.25 / 1.5 for schools, hospitals and similar.")
-    from nepali_house.agents.etabs import ETABS_VERSIONS
-    st.session_state.setdefault("etabs_version", "21")
-    st.selectbox("ETABS version for the model file (.e2k)", list(ETABS_VERSIONS), key="etabs_version",
-                 format_func=lambda v: f"ETABS {v}" + ("" if ETABS_VERSIONS[v]["checked"] else " (not verified)"),
-                 help="The .e2k is written in the text format this ETABS version exports. 9.7 uses the old ETABS 9 "
-                      "format; 16-22 the modern one with version-specific keywords. ETABS 17: no example export was "
-                      "found, so it uses the ETABS 16 format.")
     c1, c2, c3, c4 = st.columns(4)
     c1.number_input("Floors", 1, 5, key="floors")
     c2.number_input("Bedrooms", 1, 8, key="bedrooms")
@@ -485,6 +531,8 @@ with tab_run:
                 (OUT / f"{brief.name.replace(' ', '_')}.yaml").write_text(
                     yaml.safe_dump(d, sort_keys=False, allow_unicode=True), encoding="utf-8")
                 res["report"] = str(write_report(b, orch, OUT))
+                st.session_state["designed"] = (orch, b) if ok else None
+                st.session_state.pop("etabs_result", None)
                 if ok:
                     dxf = orch.draw(b, OUT)
                     res["dxf"] = str(dxf)
@@ -529,16 +577,11 @@ with tab_run:
                                     file_name=Path(res["dxf"]).name)
             cols[1].download_button("Download picture (.png)", open(res["plans_png"], "rb").read(),
                                     file_name=Path(res["plans_png"]).name)
-            e2k = Path(res["dxf"]).with_suffix(".e2k")
-            if e2k.exists():
-                cols[2].download_button("Download ETABS model (.e2k)", e2k.read_bytes(), file_name=e2k.name,
-                                        help="Open ETABS > File > Import > ETABS .e2k Text File. Grids, storeys, "
-                                             "columns, beams, slabs, wall/finish/live loads, NBC 105 seismic "
-                                             "loads (ULS and SLS, 0.1b eccentricity), cracked-section stiffness, "
-                                             "mass source and combinations are included. Check the site values.")
         cols[3].download_button("Download report (.md)", open(res["report"], "rb").read(),
                                 file_name=Path(res["report"]).name)
         cols[4].caption(f"Also saved in the folder: {OUT}")
+        if res.get("dxf") and st.session_state.get("designed"):
+            etabs_panel()
         if res["cost"]:
             c = res["cost"]
             st.subheader("Cost")

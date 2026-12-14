@@ -45,7 +45,7 @@ def write_report(b, orch, out_dir):
               "(cl. 5.2, Table 5-1); combinations 1.2DL + 1.5LL, DL + lambda LL + E (cl. 3.6.1)",
               f"- Check in ETABS: inter-storey drift <= {sz['drift_uls']} (ULS, deflections x R_mu) and "
               f"<= {sz['drift_sls']} (SLS) (cl. 5.6), irregularities (cl. 5.5)",
-              "- Values from NBC 105:2020 - check against NBC 105:2025. The ETABS model (.e2k) uses all of these.",
+              "- Values from NBC 105:2020 - check against NBC 105:2025. The ETABS model (built through the ETABS API) uses all of these.",
               ""]
     od = getattr(b, "outdoor", None) or {}
     if od:
