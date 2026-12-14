@@ -127,8 +127,8 @@ DraftingAgent (plans, tags, schedule) + ElevationAgent (4 elevations) ─► DXF
 ## Install and run
 
 ```bash
-git clone https://github.com/poudelavik1/Multi-agent-System-Nepali-Style-house-drawing-system
-cd Multi-agent-System-Nepali-Style-house-drawing-system
+git clone https://github.com/poudelavik1/Nepali-Ghar
+cd Nepali-Ghar
 pip install -r requirements.txt
 
 python -m streamlit run dashboard.py                        # dashboard (or start_dashboard.bat)
