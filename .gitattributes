@@ -1,0 +1,7 @@
+out/**/*.dxf binary
+out/**/*.EDB binary
+out/**/*.edb binary
+out/**/*.json text eol=lf
+out/**/*.tex text eol=lf
+out/**/*.yaml text eol=lf
+out/**/*.md text eol=lf

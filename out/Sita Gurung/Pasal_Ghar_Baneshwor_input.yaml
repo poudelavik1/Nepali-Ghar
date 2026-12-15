@@ -1,0 +1,25 @@
+# 5 aana plot on a south-side market road: shops on ground floor, family above
+name: Pasal Ghar Baneshwor
+owner: Sita Gurung
+plot_kitta: "567"
+ward: "10"
+plot_width: 10.0
+plot_depth: 16.0
+plot_area_local: "0-5-0-0 ropani"
+north_deg: 0
+roads:
+  - {side: bottom, width: 6.0}
+neighbours:
+  - {side: left, note: "Mr. Basnet"}
+  - {side: right, note: "Mr. Rai"}
+  - {side: top}
+use_type: mixed
+floors: 3
+terrace_floor: true
+bedrooms: 3
+vastu_mode: prefer
+daylight: high
+kitchen_style: open
+ceiling: wooden
+finish: premium
+budget_npr: 15000000      # 1.5 crore

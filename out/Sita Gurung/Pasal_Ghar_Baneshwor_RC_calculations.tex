@@ -1,0 +1,484 @@
+\documentclass[11pt]{article}
+\usepackage[margin=22mm]{geometry}
+\usepackage{tikz,amsmath,booktabs,longtable,hyperref}
+\hypersetup{hidelinks}
+\begin{document}
+\begin{center}{\LARGE Reinforced concrete calculations}\par
+Pasal Ghar Baneshwor\par Owner: Sita Gurung\end{center}
+\section*{Design status}
+screen\_complete\_engineer\_review\_required\par
+Design basis for ETABS frame demands: IS 456:2000\par
+Selected detailing checks follow NBC 105:2025 Annex A, sections 4.1 and 4.2.
+Trial bars and footing sizes are preliminary. Verify joints, capacity design shear, confinement, anchorage, serviceability and foundation design with a structural engineer.
+\section*{Sizing iterations}
+Iteration 1: 107 frame segments. Groups requiring review: beam\_350\par
+Iteration 2: 107 frame segments. Groups requiring review: beam\_350\par
+Iteration 3: 107 frame segments. Groups requiring review: none recorded\par
+\section*{Member sections}
+\subsection*{C1 column 350 x 350 mm}
+\begin{tikzpicture}[x=1cm,y=1cm]
+\draw[thick] (0,0) rectangle (3.000,3.000);
+\draw[green!45!black,thick] (0.343,0.343) rectangle (2.657,2.657);
+\fill[red!70!black] (0.463,0.463) circle (0.051cm);
+\fill[red!70!black] (0.463,2.537) circle (0.051cm);
+\fill[red!70!black] (1.154,0.463) circle (0.051cm);
+\fill[red!70!black] (1.154,2.537) circle (0.051cm);
+\fill[red!70!black] (1.846,0.463) circle (0.051cm);
+\fill[red!70!black] (1.846,2.537) circle (0.051cm);
+\fill[red!70!black] (2.537,0.463) circle (0.051cm);
+\fill[red!70!black] (2.537,2.537) circle (0.051cm);
+\fill[red!70!black] (0.463,1.154) circle (0.051cm);
+\fill[red!70!black] (0.463,1.846) circle (0.051cm);
+\fill[red!70!black] (2.537,1.154) circle (0.051cm);
+\fill[red!70!black] (2.537,1.846) circle (0.051cm);
+\draw[->] (3.800,3.000) node[right]{12 x 12 mm} -- (2.537,1.846);
+\draw[green!45!black,->] (3.800,1.500) node[right]{8 mm link} -- (2.657,1.500);
+\node[below] at (1.500,0) {350 mm};
+\node[left] at (0,1.500) {350 mm};
+\end{tikzpicture}
+\par
+Applies to 43 frame segments. Section diagram enlarged.
+Gross area $A_g=350\times 350=122500\,\mathrm{mm}^2$. NBC longitudinal range $0.01 A_g$ to $0.04 A_g$ is $1225$ to $4900\,\mathrm{mm}^2$.
+Longitudinal bars 12 of 12 mm. $A_s=12\pi(12)^2/4=1357.2\,\mathrm{mm}^2$. Steel ratio $1.11\%$.
+Maximum ETABS longitudinal demand $1343.6\,\mathrm{mm}^2$.
+Maximum ETABS shear steel demand is $392.3\,\mathrm{mm}^2/\mathrm{m}$.
+Trial links 8 mm at 150 mm. Two legs provide $670.2\,\mathrm{mm}^2/\mathrm{m}$. Green line indicates the outer link. Red circles indicate longitudinal bars. Nominal cover shown is 40 mm. Verify tie legs, crossties and end zones.
+\par
+\subsection*{C2 column 350 x 350 mm}
+\begin{tikzpicture}[x=1cm,y=1cm]
+\draw[thick] (0,0) rectangle (3.000,3.000);
+\draw[green!45!black,thick] (0.343,0.343) rectangle (2.657,2.657);
+\fill[red!70!black] (0.463,0.463) circle (0.051cm);
+\fill[red!70!black] (0.463,2.537) circle (0.051cm);
+\fill[red!70!black] (0.878,0.463) circle (0.051cm);
+\fill[red!70!black] (0.878,2.537) circle (0.051cm);
+\fill[red!70!black] (1.293,0.463) circle (0.051cm);
+\fill[red!70!black] (1.293,2.537) circle (0.051cm);
+\fill[red!70!black] (1.707,0.463) circle (0.051cm);
+\fill[red!70!black] (1.707,2.537) circle (0.051cm);
+\fill[red!70!black] (2.122,0.463) circle (0.051cm);
+\fill[red!70!black] (2.122,2.537) circle (0.051cm);
+\fill[red!70!black] (2.537,0.463) circle (0.051cm);
+\fill[red!70!black] (2.537,2.537) circle (0.051cm);
+\fill[red!70!black] (0.463,0.878) circle (0.051cm);
+\fill[red!70!black] (0.463,1.293) circle (0.051cm);
+\fill[red!70!black] (0.463,1.707) circle (0.051cm);
+\fill[red!70!black] (0.463,2.122) circle (0.051cm);
+\fill[red!70!black] (2.537,0.878) circle (0.051cm);
+\fill[red!70!black] (2.537,1.293) circle (0.051cm);
+\fill[red!70!black] (2.537,1.707) circle (0.051cm);
+\fill[red!70!black] (2.537,2.122) circle (0.051cm);
+\draw[->] (3.800,3.000) node[right]{20 x 12 mm} -- (2.537,2.122);
+\draw[green!45!black,->] (3.800,1.500) node[right]{8 mm link} -- (2.657,1.500);
+\node[below] at (1.500,0) {350 mm};
+\node[left] at (0,1.500) {350 mm};
+\end{tikzpicture}
+\par
+Applies to 6 frame segments. Section diagram enlarged.
+Gross area $A_g=350\times 350=122500\,\mathrm{mm}^2$. NBC longitudinal range $0.01 A_g$ to $0.04 A_g$ is $1225$ to $4900\,\mathrm{mm}^2$.
+Longitudinal bars 20 of 12 mm. $A_s=20\pi(12)^2/4=2261.9\,\mathrm{mm}^2$. Steel ratio $1.85\%$.
+Maximum ETABS longitudinal demand $2033.7\,\mathrm{mm}^2$.
+Maximum ETABS shear steel demand is $388.0\,\mathrm{mm}^2/\mathrm{m}$.
+Trial links 8 mm at 150 mm. Two legs provide $670.2\,\mathrm{mm}^2/\mathrm{m}$. Green line indicates the outer link. Red circles indicate longitudinal bars. Nominal cover shown is 40 mm. Verify tie legs, crossties and end zones.
+\par
+\subsection*{C3 column 350 x 350 mm}
+\begin{tikzpicture}[x=1cm,y=1cm]
+\draw[thick] (0,0) rectangle (3.000,3.000);
+\draw[green!45!black,thick] (0.343,0.343) rectangle (2.657,2.657);
+\fill[red!70!black] (0.480,0.480) circle (0.069cm);
+\fill[red!70!black] (0.480,2.520) circle (0.069cm);
+\fill[red!70!black] (1.500,0.480) circle (0.069cm);
+\fill[red!70!black] (1.500,2.520) circle (0.069cm);
+\fill[red!70!black] (2.520,0.480) circle (0.069cm);
+\fill[red!70!black] (2.520,2.520) circle (0.069cm);
+\fill[red!70!black] (0.480,1.500) circle (0.069cm);
+\fill[red!70!black] (2.520,1.500) circle (0.069cm);
+\draw[->] (3.800,3.000) node[right]{8 x 16 mm} -- (2.520,1.500);
+\draw[green!45!black,->] (3.800,1.500) node[right]{8 mm link} -- (2.657,1.500);
+\node[below] at (1.500,0) {350 mm};
+\node[left] at (0,1.500) {350 mm};
+\end{tikzpicture}
+\par
+Applies to 2 frame segments. Section diagram enlarged.
+Gross area $A_g=350\times 350=122500\,\mathrm{mm}^2$. NBC longitudinal range $0.01 A_g$ to $0.04 A_g$ is $1225$ to $4900\,\mathrm{mm}^2$.
+Longitudinal bars 8 of 16 mm. $A_s=8\pi(16)^2/4=1608.5\,\mathrm{mm}^2$. Steel ratio $1.31\%$.
+Maximum ETABS longitudinal demand $1366.2\,\mathrm{mm}^2$.
+Maximum ETABS shear steel demand is $388.0\,\mathrm{mm}^2/\mathrm{m}$.
+Trial links 8 mm at 150 mm. Two legs provide $670.2\,\mathrm{mm}^2/\mathrm{m}$. Green line indicates the outer link. Red circles indicate longitudinal bars. Nominal cover shown is 40 mm. Verify tie legs, crossties and end zones.
+\par
+\subsection*{C4 column 350 x 350 mm}
+\begin{tikzpicture}[x=1cm,y=1cm]
+\draw[thick] (0,0) rectangle (3.000,3.000);
+\draw[green!45!black,thick] (0.343,0.343) rectangle (2.657,2.657);
+\fill[red!70!black] (0.463,0.463) circle (0.051cm);
+\fill[red!70!black] (0.463,2.537) circle (0.051cm);
+\fill[red!70!black] (0.981,0.463) circle (0.051cm);
+\fill[red!70!black] (0.981,2.537) circle (0.051cm);
+\fill[red!70!black] (1.500,0.463) circle (0.051cm);
+\fill[red!70!black] (1.500,2.537) circle (0.051cm);
+\fill[red!70!black] (2.019,0.463) circle (0.051cm);
+\fill[red!70!black] (2.019,2.537) circle (0.051cm);
+\fill[red!70!black] (2.537,0.463) circle (0.051cm);
+\fill[red!70!black] (2.537,2.537) circle (0.051cm);
+\fill[red!70!black] (0.463,0.981) circle (0.051cm);
+\fill[red!70!black] (0.463,1.500) circle (0.051cm);
+\fill[red!70!black] (0.463,2.019) circle (0.051cm);
+\fill[red!70!black] (2.537,0.981) circle (0.051cm);
+\fill[red!70!black] (2.537,1.500) circle (0.051cm);
+\fill[red!70!black] (2.537,2.019) circle (0.051cm);
+\draw[->] (3.800,3.000) node[right]{16 x 12 mm} -- (2.537,2.019);
+\draw[green!45!black,->] (3.800,1.500) node[right]{8 mm link} -- (2.657,1.500);
+\node[below] at (1.500,0) {350 mm};
+\node[left] at (0,1.500) {350 mm};
+\end{tikzpicture}
+\par
+Applies to 1 frame segments. Section diagram enlarged.
+Gross area $A_g=350\times 350=122500\,\mathrm{mm}^2$. NBC longitudinal range $0.01 A_g$ to $0.04 A_g$ is $1225$ to $4900\,\mathrm{mm}^2$.
+Longitudinal bars 16 of 12 mm. $A_s=16\pi(12)^2/4=1809.6\,\mathrm{mm}^2$. Steel ratio $1.48\%$.
+Maximum ETABS longitudinal demand $1726.2\,\mathrm{mm}^2$.
+Maximum ETABS shear steel demand is $388.0\,\mathrm{mm}^2/\mathrm{m}$.
+Trial links 8 mm at 150 mm. Two legs provide $670.2\,\mathrm{mm}^2/\mathrm{m}$. Green line indicates the outer link. Red circles indicate longitudinal bars. Nominal cover shown is 40 mm. Verify tie legs, crossties and end zones.
+\par
+\subsection*{B1 beam 230 x 375 mm}
+\begin{tikzpicture}[x=1cm,y=1cm]
+\draw[thick] (0,0) rectangle (1.840,3.000);
+\draw[green!45!black,thick] (0.320,0.320) rectangle (1.520,2.680);
+\fill[red!70!black] (0.432,2.568) circle (0.048cm);
+\fill[red!70!black] (0.920,2.568) circle (0.048cm);
+\fill[red!70!black] (1.408,2.568) circle (0.048cm);
+\fill[red!70!black] (0.432,0.432) circle (0.048cm);
+\fill[red!70!black] (1.408,0.432) circle (0.048cm);
+\draw[->] (2.740,3.200) node[right]{Top 3 x 12 mm} -- (1.408,2.568);
+\draw[->] (2.740,-0.200) node[right]{Bottom 2 x 12 mm} -- (1.408,0.432);
+\draw[green!45!black,->] (2.640,1.500) node[right]{8 mm link} -- (1.520,1.500);
+\node[below] at (0.920,0) {230 mm};
+\node[left] at (0,1.500) {375 mm};
+\end{tikzpicture}
+\par
+Applies to 5 frame segments. Section diagram enlarged.
+Beam face steel is checked against the ETABS demand and the selected NBC minimum and maximum. The minimum ratio is $0.24\sqrt{f_{ck}}/f_y$ and the maximum is $0.025$.
+Top bars 3 of 12 mm. $A_s=3\pi(12)^2/4=339.3\,\mathrm{mm}^2$; ETABS demand up to $290.2\,\mathrm{mm}^2$.
+Estimated effective depth $321.0\,\mathrm{mm}$ and provided steel ratio $0.460\%$.
+Bottom bars 2 of 12 mm. $A_s=2\pi(12)^2/4=226.2\,\mathrm{mm}^2$; ETABS demand up to $165.4\,\mathrm{mm}^2$.
+Estimated effective depth $321.0\,\mathrm{mm}$ and provided steel ratio $0.306\%$.
+Maximum combined ETABS shear and torsion steel demand $1286.8\,\mathrm{mm}^2/\mathrm{m}$.
+Trial links 8 mm at 75 mm. Two legs provide $1340.4\,\mathrm{mm}^2/\mathrm{m}$. Green line indicates the outer link. Red circles indicate longitudinal bars. Nominal cover shown is 40 mm. Verify tie legs, crossties and end zones.
+\par
+\subsection*{B2 beam 230 x 375 mm}
+\begin{tikzpicture}[x=1cm,y=1cm]
+\draw[thick] (0,0) rectangle (1.840,3.000);
+\draw[green!45!black,thick] (0.320,0.320) rectangle (1.520,2.680);
+\fill[red!70!black] (0.432,2.568) circle (0.048cm);
+\fill[red!70!black] (1.408,2.568) circle (0.048cm);
+\fill[red!70!black] (0.432,0.432) circle (0.048cm);
+\fill[red!70!black] (1.408,0.432) circle (0.048cm);
+\draw[->] (2.740,3.200) node[right]{Top 2 x 12 mm} -- (1.408,2.568);
+\draw[->] (2.740,-0.200) node[right]{Bottom 2 x 12 mm} -- (1.408,0.432);
+\draw[green!45!black,->] (2.640,1.500) node[right]{8 mm link} -- (1.520,1.500);
+\node[below] at (0.920,0) {230 mm};
+\node[left] at (0,1.500) {375 mm};
+\end{tikzpicture}
+\par
+Applies to 6 frame segments. Section diagram enlarged.
+Beam face steel is checked against the ETABS demand and the selected NBC minimum and maximum. The minimum ratio is $0.24\sqrt{f_{ck}}/f_y$ and the maximum is $0.025$.
+Top bars 2 of 12 mm. $A_s=2\pi(12)^2/4=226.2\,\mathrm{mm}^2$; ETABS demand up to $215.0\,\mathrm{mm}^2$.
+Estimated effective depth $321.0\,\mathrm{mm}$ and provided steel ratio $0.306\%$.
+Bottom bars 2 of 12 mm. $A_s=2\pi(12)^2/4=226.2\,\mathrm{mm}^2$; ETABS demand up to $165.4\,\mathrm{mm}^2$.
+Estimated effective depth $321.0\,\mathrm{mm}$ and provided steel ratio $0.306\%$.
+Maximum combined ETABS shear and torsion steel demand $1156.0\,\mathrm{mm}^2/\mathrm{m}$.
+Trial links 8 mm at 75 mm. Two legs provide $1340.4\,\mathrm{mm}^2/\mathrm{m}$. Green line indicates the outer link. Red circles indicate longitudinal bars. Nominal cover shown is 40 mm. Verify tie legs, crossties and end zones.
+\par
+\subsection*{B3 beam 230 x 450 mm}
+\begin{tikzpicture}[x=1cm,y=1cm]
+\draw[thick] (0,0) rectangle (1.533,3.000);
+\draw[green!45!black,thick] (0.267,0.267) rectangle (1.267,2.733);
+\fill[red!70!black] (0.387,2.613) circle (0.040cm);
+\fill[red!70!black] (0.640,2.613) circle (0.040cm);
+\fill[red!70!black] (0.893,2.613) circle (0.040cm);
+\fill[red!70!black] (1.147,2.613) circle (0.040cm);
+\fill[red!70!black] (0.387,0.387) circle (0.040cm);
+\fill[red!70!black] (0.767,0.387) circle (0.040cm);
+\fill[red!70!black] (1.147,0.387) circle (0.040cm);
+\draw[->] (2.433,3.200) node[right]{Top 4 x 12 mm} -- (1.147,2.613);
+\draw[->] (2.433,-0.200) node[right]{Bottom 3 x 12 mm} -- (1.147,0.387);
+\draw[green!45!black,->] (2.333,1.500) node[right]{12 mm link} -- (1.267,1.500);
+\node[below] at (0.767,0) {230 mm};
+\node[left] at (0,1.500) {450 mm};
+\end{tikzpicture}
+\par
+Applies to 2 frame segments. Section diagram enlarged.
+Beam face steel is checked against the ETABS demand and the selected NBC minimum and maximum. The minimum ratio is $0.24\sqrt{f_{ck}}/f_y$ and the maximum is $0.025$.
+Top bars 4 of 12 mm. $A_s=4\pi(12)^2/4=452.4\,\mathrm{mm}^2$; ETABS demand up to $450.7\,\mathrm{mm}^2$.
+Estimated effective depth $396.0\,\mathrm{mm}$ and provided steel ratio $0.497\%$.
+Bottom bars 3 of 12 mm. $A_s=3\pi(12)^2/4=339.3\,\mathrm{mm}^2$; ETABS demand up to $295.1\,\mathrm{mm}^2$.
+Estimated effective depth $396.0\,\mathrm{mm}$ and provided steel ratio $0.373\%$.
+Maximum combined ETABS shear and torsion steel demand $2988.5\,\mathrm{mm}^2/\mathrm{m}$.
+Trial links 12 mm at 75 mm. Two legs provide $3015.9\,\mathrm{mm}^2/\mathrm{m}$. Green line indicates the outer link. Red circles indicate longitudinal bars. Nominal cover shown is 40 mm. Verify tie legs, crossties and end zones.
+\par
+\subsection*{B4 beam 230 x 450 mm}
+\begin{tikzpicture}[x=1cm,y=1cm]
+\draw[thick] (0,0) rectangle (1.533,3.000);
+\draw[green!45!black,thick] (0.267,0.267) rectangle (1.267,2.733);
+\fill[red!70!black] (0.373,2.627) circle (0.040cm);
+\fill[red!70!black] (0.767,2.627) circle (0.040cm);
+\fill[red!70!black] (1.160,2.627) circle (0.040cm);
+\fill[red!70!black] (0.373,0.373) circle (0.040cm);
+\fill[red!70!black] (1.160,0.373) circle (0.040cm);
+\draw[->] (2.433,3.200) node[right]{Top 3 x 12 mm} -- (1.160,2.627);
+\draw[->] (2.433,-0.200) node[right]{Bottom 2 x 12 mm} -- (1.160,0.373);
+\draw[green!45!black,->] (2.333,1.500) node[right]{10 mm link} -- (1.267,1.500);
+\node[below] at (0.767,0) {230 mm};
+\node[left] at (0,1.500) {450 mm};
+\end{tikzpicture}
+\par
+Applies to 15 frame segments. Section diagram enlarged.
+Beam face steel is checked against the ETABS demand and the selected NBC minimum and maximum. The minimum ratio is $0.24\sqrt{f_{ck}}/f_y$ and the maximum is $0.025$.
+Top bars 3 of 12 mm. $A_s=3\pi(12)^2/4=339.3\,\mathrm{mm}^2$; ETABS demand up to $327.1\,\mathrm{mm}^2$.
+Estimated effective depth $396.0\,\mathrm{mm}$ and provided steel ratio $0.373\%$.
+Bottom bars 2 of 12 mm. $A_s=2\pi(12)^2/4=226.2\,\mathrm{mm}^2$; ETABS demand up to $223.6\,\mathrm{mm}^2$.
+Estimated effective depth $396.0\,\mathrm{mm}$ and provided steel ratio $0.248\%$.
+Maximum combined ETABS shear and torsion steel demand $1779.6\,\mathrm{mm}^2/\mathrm{m}$.
+Trial links 10 mm at 75 mm. Two legs provide $2094.4\,\mathrm{mm}^2/\mathrm{m}$. Green line indicates the outer link. Red circles indicate longitudinal bars. Nominal cover shown is 40 mm. Verify tie legs, crossties and end zones.
+\par
+\subsection*{B5 beam 230 x 450 mm}
+\begin{tikzpicture}[x=1cm,y=1cm]
+\draw[thick] (0,0) rectangle (1.533,3.000);
+\draw[green!45!black,thick] (0.267,0.267) rectangle (1.267,2.733);
+\fill[red!70!black] (0.373,2.627) circle (0.040cm);
+\fill[red!70!black] (0.767,2.627) circle (0.040cm);
+\fill[red!70!black] (1.160,2.627) circle (0.040cm);
+\fill[red!70!black] (0.373,0.373) circle (0.040cm);
+\fill[red!70!black] (0.767,0.373) circle (0.040cm);
+\fill[red!70!black] (1.160,0.373) circle (0.040cm);
+\draw[->] (2.433,3.200) node[right]{Top 3 x 12 mm} -- (1.160,2.627);
+\draw[->] (2.433,-0.200) node[right]{Bottom 3 x 12 mm} -- (1.160,0.373);
+\draw[green!45!black,->] (2.333,1.500) node[right]{10 mm link} -- (1.267,1.500);
+\node[below] at (0.767,0) {230 mm};
+\node[left] at (0,1.500) {450 mm};
+\end{tikzpicture}
+\par
+Applies to 1 frame segments. Section diagram enlarged.
+Beam face steel is checked against the ETABS demand and the selected NBC minimum and maximum. The minimum ratio is $0.24\sqrt{f_{ck}}/f_y$ and the maximum is $0.025$.
+Top bars 3 of 12 mm. $A_s=3\pi(12)^2/4=339.3\,\mathrm{mm}^2$; ETABS demand up to $331.0\,\mathrm{mm}^2$.
+Estimated effective depth $396.0\,\mathrm{mm}$ and provided steel ratio $0.373\%$.
+Bottom bars 3 of 12 mm. $A_s=3\pi(12)^2/4=339.3\,\mathrm{mm}^2$; ETABS demand up to $253.1\,\mathrm{mm}^2$.
+Estimated effective depth $396.0\,\mathrm{mm}$ and provided steel ratio $0.373\%$.
+Maximum combined ETABS shear and torsion steel demand $1476.9\,\mathrm{mm}^2/\mathrm{m}$.
+Trial links 10 mm at 75 mm. Two legs provide $2094.4\,\mathrm{mm}^2/\mathrm{m}$. Green line indicates the outer link. Red circles indicate longitudinal bars. Nominal cover shown is 40 mm. Verify tie legs, crossties and end zones.
+\par
+\subsection*{B6 beam 230 x 450 mm}
+\begin{tikzpicture}[x=1cm,y=1cm]
+\draw[thick] (0,0) rectangle (1.533,3.000);
+\draw[green!45!black,thick] (0.267,0.267) rectangle (1.267,2.733);
+\fill[red!70!black] (0.387,2.613) circle (0.053cm);
+\fill[red!70!black] (1.147,2.613) circle (0.053cm);
+\fill[red!70!black] (0.373,0.373) circle (0.040cm);
+\fill[red!70!black] (0.767,0.373) circle (0.040cm);
+\fill[red!70!black] (1.160,0.373) circle (0.040cm);
+\draw[->] (2.433,3.200) node[right]{Top 2 x 16 mm} -- (1.147,2.613);
+\draw[->] (2.433,-0.200) node[right]{Bottom 3 x 12 mm} -- (1.160,0.373);
+\draw[green!45!black,->] (2.333,1.500) node[right]{10 mm link} -- (1.267,1.500);
+\node[below] at (0.767,0) {230 mm};
+\node[left] at (0,1.500) {450 mm};
+\end{tikzpicture}
+\par
+Applies to 2 frame segments. Section diagram enlarged.
+Beam face steel is checked against the ETABS demand and the selected NBC minimum and maximum. The minimum ratio is $0.24\sqrt{f_{ck}}/f_y$ and the maximum is $0.025$.
+Top bars 2 of 16 mm. $A_s=2\pi(16)^2/4=402.1\,\mathrm{mm}^2$; ETABS demand up to $354.8\,\mathrm{mm}^2$.
+Estimated effective depth $394.0\,\mathrm{mm}$ and provided steel ratio $0.444\%$.
+Bottom bars 3 of 12 mm. $A_s=3\pi(12)^2/4=339.3\,\mathrm{mm}^2$; ETABS demand up to $309.0\,\mathrm{mm}^2$.
+Estimated effective depth $396.0\,\mathrm{mm}$ and provided steel ratio $0.373\%$.
+Maximum combined ETABS shear and torsion steel demand $1438.7\,\mathrm{mm}^2/\mathrm{m}$.
+Trial links 10 mm at 75 mm. Two legs provide $2094.4\,\mathrm{mm}^2/\mathrm{m}$. Green line indicates the outer link. Red circles indicate longitudinal bars. Nominal cover shown is 40 mm. Verify tie legs, crossties and end zones.
+\par
+\subsection*{B7 beam 230 x 450 mm}
+\begin{tikzpicture}[x=1cm,y=1cm]
+\draw[thick] (0,0) rectangle (1.533,3.000);
+\draw[green!45!black,thick] (0.267,0.267) rectangle (1.267,2.733);
+\fill[red!70!black] (0.360,2.640) circle (0.040cm);
+\fill[red!70!black] (0.767,2.640) circle (0.040cm);
+\fill[red!70!black] (1.173,2.640) circle (0.040cm);
+\fill[red!70!black] (0.360,0.360) circle (0.040cm);
+\fill[red!70!black] (1.173,0.360) circle (0.040cm);
+\draw[->] (2.433,3.200) node[right]{Top 3 x 12 mm} -- (1.173,2.640);
+\draw[->] (2.433,-0.200) node[right]{Bottom 2 x 12 mm} -- (1.173,0.360);
+\draw[green!45!black,->] (2.333,1.500) node[right]{8 mm link} -- (1.267,1.500);
+\node[below] at (0.767,0) {230 mm};
+\node[left] at (0,1.500) {450 mm};
+\end{tikzpicture}
+\par
+Applies to 8 frame segments. Section diagram enlarged.
+Beam face steel is checked against the ETABS demand and the selected NBC minimum and maximum. The minimum ratio is $0.24\sqrt{f_{ck}}/f_y$ and the maximum is $0.025$.
+Top bars 3 of 12 mm. $A_s=3\pi(12)^2/4=339.3\,\mathrm{mm}^2$; ETABS demand up to $282.5\,\mathrm{mm}^2$.
+Estimated effective depth $396.0\,\mathrm{mm}$ and provided steel ratio $0.373\%$.
+Bottom bars 2 of 12 mm. $A_s=2\pi(12)^2/4=226.2\,\mathrm{mm}^2$; ETABS demand up to $216.5\,\mathrm{mm}^2$.
+Estimated effective depth $396.0\,\mathrm{mm}$ and provided steel ratio $0.248\%$.
+Maximum combined ETABS shear and torsion steel demand $1294.6\,\mathrm{mm}^2/\mathrm{m}$.
+Trial links 8 mm at 75 mm. Two legs provide $1340.4\,\mathrm{mm}^2/\mathrm{m}$. Green line indicates the outer link. Red circles indicate longitudinal bars. Nominal cover shown is 40 mm. Verify tie legs, crossties and end zones.
+\par
+\subsection*{B8 beam 230 x 450 mm}
+\begin{tikzpicture}[x=1cm,y=1cm]
+\draw[thick] (0,0) rectangle (1.533,3.000);
+\draw[green!45!black,thick] (0.267,0.267) rectangle (1.267,2.733);
+\fill[red!70!black] (0.360,2.640) circle (0.040cm);
+\fill[red!70!black] (0.767,2.640) circle (0.040cm);
+\fill[red!70!black] (1.173,2.640) circle (0.040cm);
+\fill[red!70!black] (0.360,0.360) circle (0.040cm);
+\fill[red!70!black] (0.767,0.360) circle (0.040cm);
+\fill[red!70!black] (1.173,0.360) circle (0.040cm);
+\draw[->] (2.433,3.200) node[right]{Top 3 x 12 mm} -- (1.173,2.640);
+\draw[->] (2.433,-0.200) node[right]{Bottom 3 x 12 mm} -- (1.173,0.360);
+\draw[green!45!black,->] (2.333,1.500) node[right]{8 mm link} -- (1.267,1.500);
+\node[below] at (0.767,0) {230 mm};
+\node[left] at (0,1.500) {450 mm};
+\end{tikzpicture}
+\par
+Applies to 1 frame segments. Section diagram enlarged.
+Beam face steel is checked against the ETABS demand and the selected NBC minimum and maximum. The minimum ratio is $0.24\sqrt{f_{ck}}/f_y$ and the maximum is $0.025$.
+Top bars 3 of 12 mm. $A_s=3\pi(12)^2/4=339.3\,\mathrm{mm}^2$; ETABS demand up to $308.0\,\mathrm{mm}^2$.
+Estimated effective depth $396.0\,\mathrm{mm}$ and provided steel ratio $0.373\%$.
+Bottom bars 3 of 12 mm. $A_s=3\pi(12)^2/4=339.3\,\mathrm{mm}^2$; ETABS demand up to $227.5\,\mathrm{mm}^2$.
+Estimated effective depth $396.0\,\mathrm{mm}$ and provided steel ratio $0.373\%$.
+Maximum combined ETABS shear and torsion steel demand $1314.5\,\mathrm{mm}^2/\mathrm{m}$.
+Trial links 8 mm at 75 mm. Two legs provide $1340.4\,\mathrm{mm}^2/\mathrm{m}$. Green line indicates the outer link. Red circles indicate longitudinal bars. Nominal cover shown is 40 mm. Verify tie legs, crossties and end zones.
+\par
+\subsection*{B9 beam 230 x 450 mm}
+\begin{tikzpicture}[x=1cm,y=1cm]
+\draw[thick] (0,0) rectangle (1.533,3.000);
+\draw[green!45!black,thick] (0.267,0.267) rectangle (1.267,2.733);
+\fill[red!70!black] (0.360,2.640) circle (0.040cm);
+\fill[red!70!black] (1.173,2.640) circle (0.040cm);
+\fill[red!70!black] (0.360,0.360) circle (0.040cm);
+\fill[red!70!black] (1.173,0.360) circle (0.040cm);
+\draw[->] (2.433,3.200) node[right]{Top 2 x 12 mm} -- (1.173,2.640);
+\draw[->] (2.433,-0.200) node[right]{Bottom 2 x 12 mm} -- (1.173,0.360);
+\draw[green!45!black,->] (2.333,1.500) node[right]{8 mm link} -- (1.267,1.500);
+\node[below] at (0.767,0) {230 mm};
+\node[left] at (0,1.500) {450 mm};
+\end{tikzpicture}
+\par
+Applies to 15 frame segments. Section diagram enlarged.
+Beam face steel is checked against the ETABS demand and the selected NBC minimum and maximum. The minimum ratio is $0.24\sqrt{f_{ck}}/f_y$ and the maximum is $0.025$.
+Top bars 2 of 12 mm. $A_s=2\pi(12)^2/4=226.2\,\mathrm{mm}^2$; ETABS demand up to $202.4\,\mathrm{mm}^2$.
+Estimated effective depth $396.0\,\mathrm{mm}$ and provided steel ratio $0.248\%$.
+Bottom bars 2 of 12 mm. $A_s=2\pi(12)^2/4=226.2\,\mathrm{mm}^2$; ETABS demand up to $202.4\,\mathrm{mm}^2$.
+Estimated effective depth $396.0\,\mathrm{mm}$ and provided steel ratio $0.248\%$.
+Maximum combined ETABS shear and torsion steel demand $1040.8\,\mathrm{mm}^2/\mathrm{m}$.
+Trial links 8 mm at 75 mm. Two legs provide $1340.4\,\mathrm{mm}^2/\mathrm{m}$. Green line indicates the outer link. Red circles indicate longitudinal bars. Nominal cover shown is 40 mm. Verify tie legs, crossties and end zones.
+\par
+\section*{Seismic checks}
+Equivalent static; modal results are diagnostic\par
+Mass participation: 90\% reached in X and Y\par
+Amplified empirical period 0.487 s. Mode 1 may be torsional. Confirm the translational Rayleigh period under NBC 105:2025 5.1.\par
+Mode 0, T = 0.645 s, cumulative X 28.6\%, Y 47.5\%.\par
+Mode 0, T = 0.631 s, cumulative X 70.7\%, Y 85.5\%.\par
+Mode 0, T = 0.564 s, cumulative X 85.1\%, Y 86.2\%.\par
+Mode 0, T = 0.218 s, cumulative X 85.2\%, Y 95.8\%.\par
+Mode 0, T = 0.208 s, cumulative X 95.8\%, Y 95.8\%.\par
+Mode 0, T = 0.192 s, cumulative X 96.0\%, Y 95.8\%.\par
+Mode 0, T = 0.148 s, cumulative X 96.1\%, Y 98.4\%.\par
+Mode 0, T = 0.130 s, cumulative X 99.4\%, Y 98.5\%.\par
+Mode 0, T = 0.121 s, cumulative X 99.5\%, Y 98.6\%.\par
+Mode 0, T = 0.118 s, cumulative X 99.6\%, Y 100.0\%.\par
+Mode 0, T = 0.111 s, cumulative X 99.9\%, Y 100.0\%.\par
+Mode 0, T = 0.100 s, cumulative X 100.0\%, Y 100.0\%.\par
+MUMTY EQX-ULS X 0.00386 / 0.02500 within limit\par
+MUMTY EQX-ULS X 0.00343 / 0.02500 within limit\par
+MUMTY EQY-ULS Y 0.00494 / 0.02500 within limit\par
+MUMTY EQY-ULS Y 0.00475 / 0.02500 within limit\par
+MUMTY EQX-SLS X 0.00093 / 0.00600 within limit\par
+MUMTY EQX-SLS X 0.00082 / 0.00600 within limit\par
+MUMTY EQY-SLS Y 0.00119 / 0.00600 within limit\par
+MUMTY EQY-SLS Y 0.00114 / 0.00600 within limit\par
+Story3 EQX-ULS X 0.00783 / 0.02500 within limit\par
+Story3 EQX-ULS X 0.00639 / 0.02500 within limit\par
+Story3 EQY-ULS Y 0.00706 / 0.02500 within limit\par
+Story3 EQY-ULS Y 0.00671 / 0.02500 within limit\par
+Story3 EQX-SLS X 0.00188 / 0.00600 within limit\par
+Story3 EQX-SLS X 0.00153 / 0.00600 within limit\par
+Story3 EQY-SLS Y 0.00170 / 0.00600 within limit\par
+Story3 EQY-SLS Y 0.00161 / 0.00600 within limit\par
+Story2 EQX-ULS X 0.01283 / 0.02500 within limit\par
+Story2 EQX-ULS X 0.01004 / 0.02500 within limit\par
+Story2 EQY-ULS Y 0.01106 / 0.02500 within limit\par
+Story2 EQY-ULS Y 0.01040 / 0.02500 within limit\par
+Story2 EQX-SLS X 0.00308 / 0.00600 within limit\par
+Story2 EQX-SLS X 0.00241 / 0.00600 within limit\par
+Story2 EQY-SLS Y 0.00265 / 0.00600 within limit\par
+Story2 EQY-SLS Y 0.00250 / 0.00600 within limit\par
+Story1 EQX-ULS X 0.01051 / 0.02500 within limit\par
+Story1 EQX-ULS X 0.00781 / 0.02500 within limit\par
+Story1 EQX-ULS Y 0.00143 / 0.02500 within limit\par
+Story1 EQY-ULS Y 0.00914 / 0.02500 within limit\par
+Story1 EQY-ULS Y 0.00868 / 0.02500 within limit\par
+Story1 EQX-SLS X 0.00252 / 0.00600 within limit\par
+Story1 EQX-SLS X 0.00187 / 0.00600 within limit\par
+Story1 EQX-SLS Y 0.00034 / 0.00600 within limit\par
+Story1 EQY-SLS Y 0.00219 / 0.00600 within limit\par
+Story1 EQY-SLS Y 0.00208 / 0.00600 within limit\par
+\section*{Isolated footing bearing screen}
+Gross allowable bearing is supplied by the user. Square pads use concurrent service reactions, full contact, a trial thickness and backfill weight. Verify settlement, sliding, overturning, one-way and punching shear, reinforcement and foundation ties under NBC 105:2025 2.2.5.
+F1 at (0.00, 0.00) m. bearing input required.\par
+Maximum service P 401.9 kN. Maximum absolute moments 56.5, 47.7 kNm.\par
+F2 at (0.00, 4.43) m. bearing input required.\par
+Maximum service P 495.8 kN. Maximum absolute moments 82.1, 35.7 kNm.\par
+F3 at (0.00, 8.46) m. bearing input required.\par
+Maximum service P 414.5 kN. Maximum absolute moments 64.2, 59.4 kNm.\par
+F4 at (0.00, 12.50) m. bearing input required.\par
+Maximum service P 263.7 kN. Maximum absolute moments 59.3, 66.3 kNm.\par
+F5 at (3.00, 0.00) m. bearing input required.\par
+Maximum service P 442.4 kN. Maximum absolute moments 55.6, 56.1 kNm.\par
+F6 at (3.00, 4.43) m. bearing input required.\par
+Maximum service P 505.9 kN. Maximum absolute moments 105.6, 36.0 kNm.\par
+F7 at (3.00, 8.46) m. bearing input required.\par
+Maximum service P 531.9 kN. Maximum absolute moments 64.4, 67.6 kNm.\par
+F8 at (3.00, 12.50) m. bearing input required.\par
+Maximum service P 366.6 kN. Maximum absolute moments 61.7, 75.7 kNm.\par
+F9 at (6.00, 0.00) m. bearing input required.\par
+Maximum service P 255.9 kN. Maximum absolute moments 54.2, 50.4 kNm.\par
+F10 at (6.00, 4.43) m. bearing input required.\par
+Maximum service P 358.8 kN. Maximum absolute moments 63.1, 53.9 kNm.\par
+F11 at (6.00, 8.46) m. bearing input required.\par
+Maximum service P 374.1 kN. Maximum absolute moments 64.5, 60.2 kNm.\par
+F12 at (6.00, 12.50) m. bearing input required.\par
+Maximum service P 283.9 kN. Maximum absolute moments 61.4, 68.7 kNm.\par
+\section*{Floor and stair slab flexure screen}
+Shell moments are enveloped as $|M_{11}|+|M_{12}|$ and $|M_{22}|+|M_{12}|$. Trial bars are applied to both faces and directions for screening. Local axes, membrane forces, shear, punching, deflection, cover and anchorage require separate verification.
+Base floor landing, 125 mm thick, M = 0.00 kNm/m, V = 0.00 kN/m.
+\begin{tikzpicture}[scale=0.65]\draw[thick] (0,0) rectangle (4,0.9); \draw[red] (0.2,0.18)--(3.8,0.18) (0.2,0.72)--(3.8,0.72); \foreach \x in {0.4,0.8,...,3.6} {\fill[red] (\x,0.27) circle (0.05) (\x,0.63) circle (0.05);} \node[below] at (2,0) {Section schematic};\end{tikzpicture}\par
+Trial 8 mm at 250 mm, $A_s=201.1$ mm$^2$/m.\par
+MUMTY floor slab, 100 mm thick, M = 5.77 kNm/m, V = 5.26 kN/m.
+\begin{tikzpicture}[scale=0.65]\draw[thick] (0,0) rectangle (4,0.9); \draw[red] (0.2,0.18)--(3.8,0.18) (0.2,0.72)--(3.8,0.72); \foreach \x in {0.4,0.8,...,3.6} {\fill[red] (\x,0.27) circle (0.05) (\x,0.63) circle (0.05);} \node[below] at (2,0) {Section schematic};\end{tikzpicture}\par
+Trial 8 mm at 175 mm, $A_s=287.2$ mm$^2$/m.\par
+Story1 flight 1, 125 mm thick, M = 29.29 kNm/m, V = 38.58 kN/m.
+Reinforcement review required.\par
+Story1 flight 2, 125 mm thick, M = 29.71 kNm/m, V = 34.76 kN/m.
+Reinforcement review required.\par
+Story1 floor landing, 125 mm thick, M = 64.59 kNm/m, V = 86.79 kN/m.
+Reinforcement review required.\par
+Story1 floor slab, 125 mm thick, M = 24.12 kNm/m, V = 22.21 kN/m.
+Reinforcement review required.\par
+Story1 mid landing, 125 mm thick, M = 131.54 kNm/m, V = 207.56 kN/m.
+Reinforcement review required.\par
+Story2 flight 1, 125 mm thick, M = 37.47 kNm/m, V = 28.88 kN/m.
+Reinforcement review required.\par
+Story2 flight 2, 125 mm thick, M = 35.06 kNm/m, V = 24.33 kN/m.
+Reinforcement review required.\par
+Story2 floor landing, 125 mm thick, M = 61.09 kNm/m, V = 81.82 kN/m.
+Reinforcement review required.\par
+Story2 floor slab, 125 mm thick, M = 22.98 kNm/m, V = 21.21 kN/m.
+Reinforcement review required.\par
+Story2 mid landing, 125 mm thick, M = 158.92 kNm/m, V = 252.36 kN/m.
+Reinforcement review required.\par
+Story3 flight 1, 125 mm thick, M = 26.51 kNm/m, V = 18.18 kN/m.
+Reinforcement review required.\par
+Story3 flight 2, 125 mm thick, M = 23.88 kNm/m, V = 15.70 kN/m.
+Reinforcement review required.\par
+Story3 floor landing, 125 mm thick, M = 38.61 kNm/m, V = 51.04 kN/m.
+Reinforcement review required.\par
+Story3 floor slab, 125 mm thick, M = 17.98 kNm/m, V = 19.70 kN/m.
+\begin{tikzpicture}[scale=0.65]\draw[thick] (0,0) rectangle (4,0.9); \draw[red] (0.2,0.18)--(3.8,0.18) (0.2,0.72)--(3.8,0.72); \foreach \x in {0.4,0.8,...,3.6} {\fill[red] (\x,0.27) circle (0.05) (\x,0.63) circle (0.05);} \node[below] at (2,0) {Section schematic};\end{tikzpicture}\par
+Trial 10 mm at 125 mm, $A_s=628.3$ mm$^2$/m.\par
+Story3 mid landing, 125 mm thick, M = 120.37 kNm/m, V = 190.05 kN/m.
+Reinforcement review required.\par
+\section*{Review notes} The bar positions are schematic. Verify concrete cover for exposure, bar spacing, development lengths, laps, joint capacity and seismic detailing against the applicable codes. ETABS design demands depend on the model and load combinations.\end{document}
