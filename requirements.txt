@@ -3,6 +3,7 @@ ortools>=9.10
 shapely>=2.0
 pyyaml
 matplotlib
+reportlab>=4
 streamlit>=1.40
 pandas
 comtypes; sys_platform == "win32"   # ETABS API (ETABS model)

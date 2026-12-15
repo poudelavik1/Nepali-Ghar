@@ -68,6 +68,9 @@ class Brief:
     plot_area_local: str = ""            # e.g. "5-0-0-0 ropani" for cross-check
     plot_kitta: str = ""
     ward: str = ""
+    allowable_bearing_kpa: float = 0.0
+    foundation_depth_m: float = 1.5
+    soil_unit_weight_kn_m3: float = 18.0
 
 
 @dataclass

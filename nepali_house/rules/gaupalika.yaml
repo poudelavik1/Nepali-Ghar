@@ -103,18 +103,17 @@ footprint:
                                # of the plan size in a direction = re-entrant corner irregularity in that direction
   courtyard_min: 3.0           # m: a window may face the house's own other wing only this far away
 
-# Seismic design to NBC 105:2020 (Seismic Design of Buildings in Nepal). Values from the 2020 edition -
-# check them against NBC 105:2025 before use. Used for the ETABS model and the report.
+# Preliminary seismic design to NBC 105:2025 (Seismic Design of Buildings in Nepal). Used for the ETABS model and the report.
 seismic:
-  code: "NBC 105:2020"
+  code: "NBC 105:2025"
   zone_factor: 0.35          # Table 4-5 / Figure 4-4: SET FOR THE SITE (0.25-0.40 in Nepal)
   soil_type: C               # cl. 4.1.3: SET FOR THE SITE; C is the cautious choice for short-period houses (plateau 2.5)
   importance_factor: 1.0     # Table 4-6: class I, ordinary structures (1.25 / 1.5 for classes II / III)
   spectral_shape:            # Table 4-1 and equation 4.1(2); Ta is taken as 0 for the Equivalent Static Method
-    A: {Ta: 0.1, Tc: 0.5, alpha: 2.5, K: 1.8}
-    B: {Ta: 0.1, Tc: 0.7, alpha: 2.5, K: 1.8}
-    C: {Ta: 0.1, Tc: 1.0, alpha: 2.5, K: 1.8}
-    D: {Ta: 0.5, Tc: 2.0, alpha: 2.25, K: 0.8}
+    A: {Ta: 0.1, Tc: 0.5, alpha: 2.5, Td: 4.0}
+    B: {Ta: 0.1, Tc: 0.7, alpha: 2.5, Td: 4.0}
+    C: {Ta: 0.1, Tc: 1.0, alpha: 2.5, Td: 4.0}
+    D: {Ta: 0.5, Tc: 2.0, alpha: 2.25, Td: 5.0}
   kt: 0.075                  # cl. 5.1.2: moment resisting concrete frame, T1 = kt H^(3/4)
   period_amplification: 1.25 # cl. 5.1.3
   ductility_uls: 4.0         # Table 5-2: RC moment resisting frame, R_mu
@@ -124,9 +123,9 @@ seismic:
   live_factor: 0.3           # cl. 3.6.1 / Table 5-1: lambda for other usage (seismic weight and combinations)
   live_factor_storage: 0.6   # cl. 3.6.1 / Table 5-1: storage
   roof_live_in_weight: 0.0   # Table 5-1: roof live load - nil in the seismic weight
-  eccentricity: 0.1          # cl. 5.7: accidental eccentricity +/- 0.1 b
-  drift_uls: 0.025           # cl. 5.6.3, with deflections x R_mu (cl. 5.6.1.1)
-  drift_sls: 0.006           # cl. 5.6.3
+  eccentricity: 0.05          # cl. 5.6: accidental eccentricity +/- 0.05 b
+  drift_uls: 0.025           # cl. 5.5.3, with deflections x R_mu (cl. 5.5.1.1)
+  drift_sls: 0.006           # cl. 5.5.3
   cracked_stiffness:         # cl. 3.4, Table 3-1 (flexural EcIg factors; shear 0.40 EcAw)
     beam: 0.35
     column: 0.70

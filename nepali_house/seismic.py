@@ -1,4 +1,4 @@
-"""Seismic design coefficients to NBC 105:2020 (Equivalent Static Method), from the rule file's `seismic:` section.
+"""Seismic design coefficients for preliminary NBC 105:2025 equivalent-static analysis.
 
     T1   = 1.25 x kt x H^(3/4)                                cl. 5.1.2, 5.1.3
     Ch   = spectral shape for the soil type, Ta = 0 for ESM   cl. 4.1.2, equation 4.1(2), Table 4-1
@@ -15,13 +15,14 @@ seismic_zone, soil_type, importance. These values come from the 2020 edition; ch
 def spectral_shape(T, sp, esm=True):
     """Ch(T), equation 4.1(2). sp = {Ta, Tc, alpha, K}; Ta = 0 for the Equivalent Static Method."""
     Ta = 0.0 if esm else sp["Ta"]
-    Tc, a, K = sp["Tc"], sp["alpha"], sp["K"]
+    Tc, a = sp["Tc"], sp["alpha"]
     if T < Ta:
         return 1 + (a - 1) * T / Ta
     if T <= Tc:
         return a
     T = min(T, 6.0)
-    return a * (K + (1 - K) * (Tc / T) ** 2) * (Tc / T) ** 2
+    Td = sp["Td"]
+    return a * Tc / T if T < Td else a * Tc * Td / T**2
 
 
 def height_exponent(T):

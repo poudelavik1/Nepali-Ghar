@@ -9,6 +9,7 @@ from pathlib import Path
 import yaml
 
 from .model import Brief, Building, Road, Neighbour
+from .output_paths import owner_output_dir, project_stem
 from .agents.site import SiteAgent
 from .agents.structure import StructureAgent
 from .agents.daylight import DaylightAgent
@@ -98,6 +99,11 @@ def _check_lengths(d):
             probs.append(f"{label} is a highway: enter its right-of-way (RoW) from the Department of Roads.")
     if str(d.get("soil_type") or "D").upper() not in ("A", "B", "C", "D"):
         probs.append(f"soil_type must be A, B, C or D (NBC 105 cl. 4.1.3), not '{d.get('soil_type')}'.")
+    for key, default in (("allowable_bearing_kpa", 0), ("foundation_depth_m", 1.5),
+                         ("soil_unit_weight_kn_m3", 18)):
+        value = _number(d.get(key, default))
+        if value is None or value < 0 or (key != "allowable_bearing_kpa" and value == 0):
+            probs.append(f"{key} must be a valid positive value (bearing capacity may be 0 if unknown).")
     z = _number(d.get("seismic_zone"))
     if d.get("seismic_zone") not in (None, "", 0) and (z is None or not 0.1 <= z <= 0.6):
         probs.append("seismic_zone (NBC 105 zone factor Z) must be between 0.1 and 0.6 - see Table 4-5.")
@@ -376,20 +382,47 @@ class Orchestrator:
                                          f"invalid {k} ({v}). The DXF was not saved; please report this.")
 
     def draw(self, b, out_dir):
-        out = Path(out_dir)
-        out.mkdir(parents=True, exist_ok=True)
-        path = out / f"{b.brief.name.replace(' ', '_')}.dxf"
+        out = owner_output_dir(b.brief, out_dir)
+        path = out / f"{project_stem(b.brief)}.dxf"
         dr = DraftingAgent()
         doc = dr.run(b, str(path))
         ElevationAgent().run(b, doc.modelspace(), origin_y=-30.0)
         self._check_no_nan(doc)
         doc.saveas(str(path))
+        from .rc_package import write_package
+        b.rc_package = write_package(b, path)
         return path
 
-    def build_etabs(self, b, out_dir, exe=None, attach=False, run=False, visible=False, load_standard="IS875"):
+    def build_etabs(self, b, out_dir, exe=None, attach=False, run=False, visible=False, load_standard="IS875", design=False):
         """Build the same building in ETABS through the ETABS API and save <name>.EDB in out_dir.
         Needs ETABS installed (and licensed) on this computer; raises ETABSError with a plain message if not."""
         from .agents.etabs import ETABSAgent
-        path = Path(out_dir) / f"{b.brief.name.replace(' ', '_')}.EDB"
-        return ETABSAgent().build(b, str(path), exe=exe, attach=attach, run=run, visible=visible,
-                                  load_standard=load_standard)
+        path = owner_output_dir(b.brief, out_dir) / f"{project_stem(b.brief)}.EDB"
+        summary = ETABSAgent().build(b, str(path), exe=exe, attach=attach, run=run, visible=visible,
+                                     load_standard=load_standard, design=design)
+        dxf = path.with_suffix(".dxf")
+        if design and summary.get("rc_design") and dxf.exists():
+            import json
+            from .rc_package import write_package
+            report_path = Path(summary["rc_design"]["report"])
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            columns = [r for r in report["iterations"][-1]["members"] if r["geometry"]["kind"] == "column"]
+            initial = b.rules["structure"]["column_size"]
+            final = max((r["width_mm"] / 1000 for r in columns), default=initial)
+            revision = {"initial_column_m": initial, "final_column_m": final, "room_review": []}
+            if final > initial + 1e-6:
+                b.rules["structure"]["column_size"] = final
+                for room in b.rooms:
+                    if room.rect:
+                        x0, y0, x1, y1 = room.rect
+                        if min(x1-x0, y1-y0) - final < 0.9:
+                            revision["room_review"].append(room.id)
+                self.draw(b, out_dir)
+            revision["note"] = ("Column footprints updated on the existing grid. Review room, door and stair "
+                                "clearances and rerun analysis if grid positions change.")
+            report["layout_revision"] = revision
+            report_path.write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
+            summary["layout_revision"] = revision
+            b.rc_package = write_package(b, dxf, report)
+            summary["rc_package"] = b.rc_package
+        return summary

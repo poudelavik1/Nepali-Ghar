@@ -3,12 +3,12 @@ from pathlib import Path
 
 from .footprint import house_polygon
 from .units import ft_in, m2_to_aana
+from .output_paths import owner_output_dir, project_stem
 
 
 def write_report(b, orch, out_dir):
     br, c = b.brief, b.cost
-    Path(out_dir).mkdir(parents=True, exist_ok=True)
-    out = Path(out_dir) / f"{br.name.replace(' ', '_')}_report.md"
+    out = owner_output_dir(br, out_dir) / f"{project_stem(br)}_report.md"
     L = [f"# {br.name}", "",
          f"- Plot: {br.plot_width:.2f} x {br.plot_depth:.2f} m ({m2_to_aana(b.plot_area):.2f} aana), "
          f"**{b.facing}-facing**, use: **{br.use_type}**, {br.floors} floors"
@@ -155,3 +155,16 @@ def render_window(dxf_path, png_path, window, width_in=16):
     fig.savefig(str(png_path), facecolor="white")
     plt.close(fig)
     return png_path
+
+
+def render_snapshots(b, dxf_path):
+    """Save plan and elevation snapshots alongside the drawing."""
+    dxf = Path(dxf_path)
+    pitch = b.brief.plot_width + 8.0
+    x0 = (-(max(p[0] for p in b.survey["pts"]) - min(p[0] for p in b.survey["pts"])) + 17
+          if b.survey else -4)
+    plans = render_window(dxf, dxf.with_name(dxf.stem + "_plans.png"),
+                          (x0, b.n_floors * pitch, -11, b.brief.plot_depth + 5))
+    elevations = render_window(dxf, dxf.with_name(dxf.stem + "_elevations.png"),
+                               (-4, 4 * (b.brief.plot_width + 12), -32, -15))
+    return plans, elevations

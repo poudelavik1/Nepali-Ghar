@@ -24,7 +24,9 @@ Read the **[User Guide (PDF)](docs/User_Guide_Nepali_House_Drawing_System.pdf)**
 3. Double-click **`start_dashboard.bat`**. The dashboard opens in your browser at http://localhost:8501.
 4. **1. Land:** choose rectangle or irregular plot, m or ft, roads and neighbours. For irregular land, type the corner points; the map preview updates as you type.
 5. **2. House:** choose use, style, floors, bedrooms, Vastu, kitchen, ceiling, finish and budget (lakh).
-6. **3. Design and results:** press **Design my house**, then download the DXF drawing, pictures and report. If ETABS is installed, check the **ETABS location** and press **Build ETABS model** to get the same house as an ETABS model (.EDB).
+6. **3. Layout:** press **Design my house** to generate the plan. Continue to Structural analysis to run ETABS, then review Reinforcement and Revision and drawings.
+
+To get new versions, double-click **`pull_new_updates.bat`** in your Git checkout. It downloads updates from the configured remote and stops if local changes prevent a safe update. Run `install.bat` afterward if dependencies changed.
 
 ![Dashboard: land](docs/images/dashboard_land.png)
 ![Dashboard: results](docs/images/dashboard_results.png)
@@ -140,21 +142,32 @@ python -m nepali_house examples/polygon_plot_metres.yaml    -o out --png
 python -m nepali_house examples/polygon_corner_plot_feet.yaml -o out --png
 ```
 
-To also build the house in ETABS (Windows, ETABS installed and licensed), add `--etabs` (newest ETABS found automatically) or `--etabs "C:\Program Files\Computers and Structures\ETABS 21"`; `--etabs-attach` uses the ETABS you have open and `--etabs-run` runs the analysis. Set the gravity load basis with `--etabs-load-standard IS875` (default) or `NBC103`. The model is saved as `out/<name>.EDB`.
+The program builds the ETABS model automatically when an installation is found. To specify its location, use `--etabs "C:\Program Files\Computers and Structures\ETABS 21"`. Use `--etabs-attach` for the ETABS you have open and `--etabs-run` to run the analysis. Set the gravity load basis with `--etabs-load-standard IS875` (default) or `NBC103`. ETABS requires a Windows installation and license.
 
 ```bash
 python -m nepali_house examples/south_facing_mixed.yaml -o out --etabs --etabs-run
 ```
 
-Each run writes these files to `out/`:
-- `<name>.dxf`: the drawing (metres), opens in AutoCAD / LibreCAD / BricsCAD
-- `<name>.png`: a quick preview
-- `<name>_report.md`: setbacks, the cost options table, the room list with Vastu zones, issues and the full agent log
+For preliminary concrete member checks, use `--etabs-design` or run Structural analysis in the dashboard. This runs analysis and up to six design iterations, increasing failed section groups and analysing each revised model. The saved `<name>_RC_checks.json` records trial sizes, ETABS reinforcement demands, suggested bars and links, errors and warnings for each iteration. Column footprints in the DXF are updated to the revised size on the existing grid.
+
+The screening uses ETABS concrete frame design and selected dimensional and reinforcement limits from [NBC 105:2025 Annex A](https://ebps.kathmandu.gov.np/UploadFiles/NBC_105_2025_Sesmic_Design.pdf). Suggested reinforcement is not assigned to the model. A structural engineer must verify capacity design shear, confinement, joints, strong column weak beam behaviour, anchorage, serviceability, slabs and foundations before construction. An unresolved screen requires manual review and redesign.
+
+Each run writes its files under `out/<owner>/`. When the owner is blank, the project name is used for the folder. The dashboard and command line use the same folder.
+
+- `<name>.dxf` contains the drawing.
+- `<name>_plans.png` and `<name>_elevations.png` contain snapshots.
+- `<name>_report.md` contains the design report.
+- `<name>_RC_calculations.tex` and `<name>_RC_calculations.pdf` contain the concrete calculations and labeled section figures. The DXF includes framing plans, section schedules and schematic reinforcement elevations below the architectural sheets.
+- The input file is saved in the folder alongside the drawing.
+- `<name>.EDB` is saved there when ETABS is available. The RC checks report is saved there when design screening is enabled.
+- `<name>.png` is an additional full preview with `--png`.
+
+When ETABS is available, member design and sizing iterations run by default and populate the trial beam and column details. Use `--no-etabs-design` to skip that analysis. Without ETABS results, the sheets mark reinforcement as pending. The PDF is compiled from LaTeX when `pdflatex` or `xelatex` is available, with a PDF renderer as a fallback. Trial details require engineer review, including anchorage, confinement, joints, slabs, stairs and foundations.
 
 To render a zoomed preview of part of a DXF:
 
 ```bash
-python tools/preview.py out/Sharma_Niwas.dxf gf.png --window -3 17 -2 19
+python tools/preview.py "out/Ram Sharma/Sharma_Niwas.dxf" gf.png --window -3 17 -2 19
 ```
 
 To use a free-text brief (needs `pip install anthropic` and `ANTHROPIC_API_KEY`):
@@ -247,9 +260,27 @@ Copy a rule file, edit it, and set `municipality:` in the brief.
 
 ---
 
+## Structural dashboard workflow
+
+The dashboard guides you through Land, House, Layout, Structural analysis, Reinforcement, and Revision and drawings.
+Generate the layout first, then run the ETABS analysis and sizing. ETABS 21 and its licensed API are required for
+analysis results. The reinforcement stage shows beam and column sizing iterations, preliminary floor and stair
+flexure screens, and isolated footing bearing screens. Enter the **gross allowable bearing pressure** from the
+geotechnical report in House details. Leaving it at zero keeps footing sizes pending.
+
+The analysis reports story drift against NBC 105:2025 ULS and SLS limits, modal periods and cumulative X/Y mass
+participation. The model uses equivalent-static seismic loads. Modal participation is diagnostic and a full response
+spectrum analysis, where required, needs separate setup. The empirical period is reported for comparison with the
+required translational Rayleigh calculation. Column sizing changes update the drawn column footprints on the
+existing grid. Review room and stair clearances after resizing. Grid relocation requires a new layout and analysis.
+
+The owner’s output folder contains the DXF, plan and elevation PNG snapshots, ETABS model, calculation PDF, editable
+LaTeX and JSON results. All reinforcement and footing outputs are preliminary. Foundation ties, settlement, shear,
+ductile detailing, joint capacity, serviceability and local approval require a qualified structural engineer.
+
 ## Limits and roadmap
 
-- The ETABS model is a starting point. Before design, check the section sizes, the site's seismic values (zone factor, soil type, importance) and the loads. NBC 105 values are from the 2020 edition - check them against NBC 105:2025. Ground-floor walls are assumed to sit on the foundation (no plinth beam in the model).
+- The ETABS model is a starting point. Verify site seismic values, structural system, loads, analysis method and all NBC 105:2025 requirements. Ground-floor walls are assumed to sit on the foundation (no plinth beam in the model).
 
 - L / stepped houses are built from whole grid bays; there are no angled walls, and the elevations show each face's outline without depth.
 - Rooms are whole bays, half bays or merged bays of the grid. There are no L-shaped rooms yet.

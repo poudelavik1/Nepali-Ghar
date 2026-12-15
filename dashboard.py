@@ -16,7 +16,8 @@ import streamlit as st
 import yaml
 
 from nepali_house.orchestrator import ROAD_TYPES, BriefError, Orchestrator, brief_from_dict
-from nepali_house.report import write_report
+from nepali_house.report import write_report, render_snapshots
+from nepali_house.output_paths import owner_output_dir, project_stem
 from nepali_house.units import parse_local_area, m2_to_aana
 
 ROOT = Path(__file__).parent
@@ -91,6 +92,8 @@ def load_into_state(d):
     s["seismic_zone"] = float(d.get("seismic_zone") or 0.35)
     s["soil_type"] = str(d.get("soil_type") or "D").upper()
     s["importance"] = float(d.get("importance") or 1.0)
+    for k, default in (("allowable_bearing_kpa", 0.0), ("foundation_depth_m", 1.5), ("soil_unit_weight_kn_m3", 18.0)):
+        s[k] = float(d.get(k, default))
     s["budget_lakh"] = float(d.get("budget_npr", 0) or 0) / 1e5
 
 
@@ -103,7 +106,8 @@ if "loaded" not in st.session_state:
 KEEP = ["name", "owner", "plot_kitta", "ward", "plot_area_local", "units", "north_deg", "plot_type", "plot_width",
         "plot_depth", "use_type", "style", "municipality", "floors", "bedrooms", "terrace_floor", "parking", "garden",
         "vastu_mode", "daylight", "kitchen_style", "ceiling", "finish", "budget_lakh", "design_level",
-        "daylight_strategy", "footprint", "seismic_zone", "soil_type", "importance"]
+        "daylight_strategy", "footprint", "seismic_zone", "soil_type", "importance",
+        "allowable_bearing_kpa", "foundation_depth_m", "soil_unit_weight_kn_m3"]
 for _k in KEEP:
     if _k in st.session_state:
         st.session_state[_k] = st.session_state[_k]
@@ -151,6 +155,8 @@ def etabs_panel():
     """Build the designed house in ETABS through the ETABS API (needs ETABS installed and licensed)."""
     from nepali_house.agents.etabs import ETABSError, ETABS_LOAD_STANDARDS, find_etabs_installs, resolve_etabs_exe
     st.subheader("ETABS model")
+    st.session_state.setdefault("etabs_run", True)
+    st.session_state.setdefault("etabs_design", True)
     found = find_etabs_installs()
     if "etabs_location" not in st.session_state:
         saved = ETABS_LOC_FILE.read_text(encoding="utf-8").strip() if ETABS_LOC_FILE.exists() else ""
@@ -182,10 +188,10 @@ def etabs_panel():
     c1, c2, c3 = st.columns(3)
     c1.checkbox("Use the ETABS that is already open", key="etabs_attach",
                 help="Builds the model in the ETABS window you have open (its current model is replaced).")
-    c2.checkbox("Run the analysis", key="etabs_run", help="Runs the analysis after building and reports the "
-                                                           "first period. Adds a minute or two.")
+    c2.caption("Analysis runs automatically.")
     c3.checkbox("Show ETABS while building", key="etabs_visible")
-    if st.button("Build ETABS model", help="Grids, storeys, M20 / HYSD500, sections with cracked stiffness, "
+    st.caption("Beam and column sizing, slab and footing screening, and seismic checks run with the analysis.")
+    if st.button("Run structural analysis and sizing", help="Grids, storeys, M20 / HYSD500, sections with cracked stiffness, "
                                            "columns, beams, floor slabs, the dog-legged staircase, fixed base "
                                            "supports, stair loads, gravity loads, NBC 105 seismic loads, mass "
                                            "source, modal case, combinations and IS 456 design are saved as .EDB."):
@@ -199,8 +205,15 @@ def etabs_panel():
                     st.write(f"Starting {exe}")
                 s = orch.build_etabs(b, OUT, exe=exe, attach=attach, run=st.session_state.get("etabs_run", False),
                                      visible=st.session_state.get("etabs_visible", False),
-                                     load_standard=st.session_state.get("etabs_load_standard", "IS875"))
+                                     load_standard=st.session_state.get("etabs_load_standard", "IS875"),
+                                     design=True)
                 st.session_state["etabs_result"] = s
+                res = st.session_state.get("result") or {}
+                revision = s.get("layout_revision") or {}
+                if res.get("dxf") and revision.get("final_column_m", 0) > revision.get("initial_column_m", 0):
+                    plans, elevations = render_snapshots(b, res["dxf"])
+                    res["plans_png"], res["elev_png"] = str(plans), str(elevations)
+                    st.session_state["result"] = res
                 status.update(label="ETABS model built", state="complete")
             except ETABSError as ex:
                 status.update(label="ETABS model not built", state="error")
@@ -230,6 +243,12 @@ def etabs_panel():
         if s.get("T1_etabs"):
             summary += f"; first period from ETABS {s['T1_etabs']:.2f} s"
         st.success(summary)
+        if s.get("rc_design"):
+            rc = s["rc_design"]
+            st.info(f"RC screening after {rc['iterations']} iteration(s): {rc['status']}. Report: {rc['report']}")
+            from pathlib import Path
+            st.download_button("Download reinforcement checks", Path(rc["report"]).read_bytes(),
+                               file_name=Path(rc["report"]).name, mime="application/json")
 
 
 def form_to_dict():
@@ -271,6 +290,8 @@ def form_to_dict():
               "vastu_mode", "daylight", "kitchen_style", "ceiling", "finish", "design_level",
               "daylight_strategy", "footprint", "seismic_zone", "soil_type", "importance"):
         d[k] = s[k]
+    for k, default in (("allowable_bearing_kpa", 0.0), ("foundation_depth_m", 1.5), ("soil_unit_weight_kn_m3", 18.0)):
+        d[k] = s.get(k, default)
     d["budget_npr"] = int(round(float(s["budget_lakh"]) * 1e5))
     return d
 
@@ -335,6 +356,20 @@ def validate_house():
     return []
 
 
+def validate_layout_result():
+    res = st.session_state.get("result") or {}
+    if not res.get("ok") or any(i[0] == "error" for i in res.get("issues", [])):
+        return ["Generate a layout and resolve its errors before starting structural analysis."]
+    return []
+
+
+def validate_analysis_result():
+    result = st.session_state.get("etabs_result") or {}
+    if not result.get("rc_design") or not result.get("seismic_checks"):
+        return ["Run the ETABS analysis and sizing first. Check the ETABS installation if it fails."]
+    return []
+
+
 def step_navigation(step, next_label, validator=None):
     previous, forward = st.columns([1, 5])
     if step > 1 and previous.button("← Back", key=f"wizard_back_{step}"):
@@ -346,12 +381,16 @@ def step_navigation(step, next_label, validator=None):
             st.error("Fix these items before continuing:")
             for error in errors:
                 st.markdown(f"- {error}")
-            st.info("To resolve an area mismatch, confirm the record uses ropani/aana/paisa/daam (Hill system) "
+            if step <= 2:
+                st.info("To resolve an area mismatch, confirm the record uses ropani/aana/paisa/daam (Hill system) "
                     "or bigha/kattha/dhur (Terai system); 1 ropani is about 508.74 m² and 1 bigha about "
                     "6,772.63 m². Check the m/ft selector, remeasure each boundary edge, and enter irregular "
                     "corners in order. For a non-rectangular plot, use corner points instead of width × depth. "
-                    "Change the recorded area only after checking the lalpurja or survey.")
+                        "Change the recorded area only after checking the lalpurja or survey.")
         else:
+            if step <= 2:
+                for key in ("result", "designed", "etabs_result"):
+                    st.session_state.pop(key, None)
             st.session_state["wizard_step"] = step + 1
             st.rerun()
 
@@ -463,8 +502,8 @@ with st.sidebar:
 
 st.title("Nepali House Drawing System")
 wizard_step = int(st.session_state.setdefault("wizard_step", 1))
-st.caption(f"Step {wizard_step} of 3: Land → House → Design and results. Use Next to continue; required checks must pass first.")
-st.progress((wizard_step - 1) / 2)
+st.caption(f"Step {wizard_step} of 6: Land → House → Layout → Analysis → Reinforcement → Revision and drawings")
+st.progress((wizard_step - 1) / 5)
 
 # ----------------------------------------------------------------------------- 1. land
 if wizard_step == 1:
@@ -603,6 +642,12 @@ elif wizard_step == 2:
                       "(Table 4-4).")
     c3.selectbox("Importance factor I (NBC 105 Table 4-6)", [1.0, 1.25, 1.5], key="importance",
                  help="1.0 ordinary houses; 1.25 / 1.5 for schools, hospitals and similar.")
+    st.subheader("Foundation inputs")
+    c1, c2, c3 = st.columns(3)
+    c1.number_input("Gross allowable soil bearing (kPa)", min_value=0.0, value=0.0, step=10.0,
+                    key="allowable_bearing_kpa", help="Use the geotechnical report value. Zero leaves footing size pending.")
+    c2.number_input("Trial foundation depth (m)", min_value=0.5, value=1.5, step=0.1, key="foundation_depth_m")
+    c3.number_input("Backfill unit weight (kN/m³)", min_value=1.0, value=18.0, step=1.0, key="soil_unit_weight_kn_m3")
     c1, c2, c3, c4 = st.columns(4)
     c1.number_input("Floors", 1, 5, key="floors")
     c2.number_input("Bedrooms", 1, 8, key="bedrooms")
@@ -645,9 +690,9 @@ elif wizard_step == 2:
                     help="1 crore = 100 lakh")
     step_navigation(2, "Next: Review and design →", validate_house)
 
-# ----------------------------------------------------------------------------- 3. run + results
-else:
-    step_navigation(3, None)
+# ----------------------------------------------------------------------------- 3. layout
+elif wizard_step == 3:
+    step_navigation(3, "Next: Structural analysis →", validate_layout_result)
     if st.button("Design my house", type="primary"):
         land_errors = validate_land()
         house_errors = validate_house()
@@ -663,29 +708,24 @@ else:
                 brief = brief_from_dict(d)
                 orch = Orchestrator(brief)
                 b = orch.run()
+                output_dir = owner_output_dir(b.brief, OUT)
                 st.write("Layout done. Drawing...")
                 ok = bool(b.rooms) and all(r.rect is not None for r in b.rooms) and b.buildable is not None
                 res = {"ok": ok, "log": [l for h in orch.history for l in h] + b.log[-1:], "issues":
                        [(i.severity, i.agent, i.message) for i in b.issues], "cost": b.cost,
                        "options": getattr(b, "cost_options", []), "budget": b.brief.budget_npr,
-                       "chosen": (b.brief.finish, b.brief.ceiling), "name": b.brief.name,
+                       "chosen": (b.brief.finish, b.brief.ceiling), "name": b.brief.name, "folder": str(output_dir),
                        "changes": list(orch.changes), "advice": orch.advice(b)}
-                (OUT / f"{brief.name.replace(' ', '_')}.yaml").write_text(
+                (output_dir / f"{project_stem(brief)}.yaml").write_text(
                     yaml.safe_dump(d, sort_keys=False, allow_unicode=True), encoding="utf-8")
-                res["report"] = str(write_report(b, orch, OUT))
+                res["report"] = str(write_report(b, orch, output_dir))
                 st.session_state["designed"] = (orch, b) if ok else None
                 st.session_state.pop("etabs_result", None)
                 if ok:
-                    dxf = orch.draw(b, OUT)
+                    dxf = orch.draw(b, output_dir)
                     res["dxf"] = str(dxf)
-                    from nepali_house.report import render_window
-                    pitch = b.brief.plot_width + 8.0
-                    x0 = -(max(p[0] for p in b.survey["pts"]) - min(p[0] for p in b.survey["pts"]) + 17) \
-                        if b.survey else -4
-                    res["plans_png"] = str(render_window(dxf, OUT / f"{dxf.stem}_plans.png",
-                                                         (x0, b.n_floors * pitch, -11, b.brief.plot_depth + 5)))
-                    res["elev_png"] = str(render_window(dxf, OUT / f"{dxf.stem}_elevations.png",
-                                                        (-4, 4 * (b.brief.plot_width + 12), -32, -15)))
+                    plans, elevations = render_snapshots(b, dxf)
+                    res["plans_png"], res["elev_png"] = str(plans), str(elevations)
                 st.session_state["result"] = res
                 status.update(label="Finished" if ok else "Finished - no valid layout (see issues)",
                               state="complete" if ok else "error")
@@ -698,6 +738,8 @@ else:
 
     res = st.session_state.get("result")
     if res:
+        if res.get("etabs_error"):
+            st.warning(f"ETABS model was not created. {res['etabs_error']}")
         errs = [i for i in res["issues"] if i[0] == "error"]
         if res["ok"] and not errs:
             st.success(f"{res['name']}: design accepted.")
@@ -721,9 +763,17 @@ else:
                                     file_name=Path(res["plans_png"]).name)
         cols[3].download_button("Download report (.md)", open(res["report"], "rb").read(),
                                 file_name=Path(res["report"]).name)
-        cols[4].caption(f"Also saved in the folder: {OUT}")
+        cols[4].caption(f"Saved in {res.get('folder', OUT)}")
         if res.get("dxf") and st.session_state.get("designed"):
-            etabs_panel()
+            _, building = st.session_state["designed"]
+            package = getattr(building, "rc_package", None)
+            if package:
+                st.subheader("Concrete calculations")
+                for label, key in (("Download calculation PDF", "pdf"), ("Download LaTeX source", "tex")):
+                    file = Path(package[key])
+                    st.download_button(label, file.read_bytes(), file_name=file.name)
+                if not package["latex_compiled"]:
+                    st.caption("The PDF uses the fallback renderer because LaTeX compilation was unavailable.")
         if res["cost"]:
             c = res["cost"]
             st.subheader("Cost")
@@ -742,3 +792,99 @@ else:
                 (st.error if sev == "error" else st.warning if sev == "warning" else st.info)(f"{agent}: {msg}")
         with st.expander("What the agents did (log)"):
             st.code("\n".join(res["log"]), language=None)
+
+# ----------------------------------------------------------------------------- 4. analysis
+elif wizard_step == 4:
+    step_navigation(4, "Next: Reinforcement calculations →", validate_analysis_result)
+    if not st.session_state.get("designed"):
+        st.info("Return to Layout and generate a valid plan first.")
+    else:
+        st.subheader("Structural analysis")
+        st.caption("ETABS runs the equivalent-static model and checks modal participation, periods and story drift. "
+                   "Beam and column section changes are reanalysed during sizing.")
+        etabs_panel()
+        s = st.session_state.get("etabs_result") or {}
+        if s:
+            check = s.get("seismic_checks", {})
+            st.subheader("Seismic results")
+            st.write(check.get("status", "Unavailable"))
+            st.write("Mass participation", check.get("mass_status", "Unavailable"))
+            if check.get("modes"):
+                st.dataframe(pd.DataFrame(check["modes"]), use_container_width=True)
+            if check.get("drifts"):
+                st.dataframe(pd.DataFrame(check["drifts"]), use_container_width=True)
+            for issue in check.get("issues", []):
+                st.warning(issue)
+            st.caption("NBC 105:2025 5.1, 5.5 and 7.3. Modal results are diagnostic for this static model. "
+                       "Confirm the Rayleigh period and applicability of the static method.")
+
+# ----------------------------------------------------------------------------- 5. reinforcement
+elif wizard_step == 5:
+    step_navigation(5, "Next: Revision and drawings →", validate_analysis_result)
+    import json
+    s = st.session_state.get("etabs_result") or {}
+    if not s.get("rc_design"):
+        st.info("Return to Structural analysis and run ETABS first.")
+    else:
+        report = json.loads(Path(s["rc_design"]["report"]).read_text(encoding="utf-8"))
+        st.subheader("Beam and column reinforcement")
+        st.write(report["status"])
+        for it in report["iterations"]:
+            st.write(f"Iteration {it['iteration']}: groups requiring review: "
+                     + (", ".join(it.get("failed_groups", [])) or "none recorded"))
+        st.subheader("Floor and staircase slabs")
+        checks = report.get("surface_foundation_checks", {})
+        rows = []
+        for slab in checks.get("slabs", []):
+            t = slab.get("trial") or {}
+            rows.append({"Story": slab["story"], "Element": slab["kind"],
+                         "Thickness (mm)": slab["thickness_mm"], "Moment (kNm/m)": slab["moment_knm_per_m"],
+                         "Trial bar (mm)": t.get("diameter_mm"), "Spacing (mm)": t.get("spacing_mm"),
+                         "Status": slab["status"]})
+        if rows:
+            st.dataframe(pd.DataFrame(rows), use_container_width=True)
+        else:
+            st.warning("Shell results are unavailable. Slab reinforcement remains pending.")
+        st.subheader("Isolated footings")
+        footings = [{k: f.get(k) for k in ("tag", "x", "y", "size_m", "qmax_kpa", "status", "location_notes")}
+                    for f in checks.get("footings", [])]
+        if footings:
+            st.dataframe(pd.DataFrame(footings), use_container_width=True)
+        for issue in checks.get("issues", []):
+            st.warning(issue)
+        st.warning("Trial reinforcement and footing bearing sizes need an engineer's review. "
+                   "Enter a geotechnical gross allowable bearing value in House details for footing sizing.")
+        package = s.get("rc_package", {})
+        for label, key in (("Calculation PDF", "pdf"), ("Editable LaTeX", "tex")):
+            if package.get(key):
+                file = Path(package[key])
+                st.download_button(label, file.read_bytes(), file_name=file.name)
+
+# ----------------------------------------------------------------------------- 6. revision and drawings
+elif wizard_step == 6:
+    step_navigation(6, None)
+    st.subheader("Column revision and structural drawings")
+    s = st.session_state.get("etabs_result") or {}
+    revision = s.get("layout_revision") or {}
+    if revision:
+        st.write(f"Column size: {revision['initial_column_m']*1000:.0f} → "
+                 f"{revision['final_column_m']*1000:.0f} mm")
+        st.info(revision["note"])
+        if revision.get("room_review"):
+            st.warning("Review clear widths in: " + ", ".join(revision["room_review"]))
+    seismic = s.get("seismic_checks") or {}
+    if seismic.get("status") != "screen within limits":
+        st.warning("Seismic review remains open. Revise the layout or model and rerun analysis before construction.")
+    res = st.session_state.get("result") or {}
+    if res.get("plans_png") and Path(res["plans_png"]).exists():
+        st.image(res["plans_png"], caption="Saved plan snapshot", use_container_width=True)
+    for label, key in (("Structural and architectural DXF", "dxf"), ("Plan snapshot", "plans_png"),
+                       ("Elevation snapshot", "elev_png")):
+        if res.get(key) and Path(res[key]).exists():
+            file = Path(res[key])
+            st.download_button(label, file.read_bytes(), file_name=file.name)
+    if s.get("path") and Path(s["path"]).exists():
+        file = Path(s["path"])
+        st.caption(f"Owner output folder: {file.parent}")
+        st.download_button("ETABS model", file.read_bytes(), file_name=file.name)
+    st.warning("Preliminary outputs require review and approval by a qualified structural engineer.")

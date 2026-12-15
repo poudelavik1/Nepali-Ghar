@@ -24,6 +24,7 @@ source and the design combinations have no direct API function and are set throu
 (the same tables as Display > Tables), whose keys and fields were read from ETABS 21.
 """
 import glob
+import json
 import math
 import os
 
@@ -472,6 +473,7 @@ def structural_model(b, load_standard="IS875"):
         live_l.append(("LiveBalcony", lam))
     normal_live = [lv for lv in LIVES if lv not in ("LiveBalconyEdge", "LiveParapetVertical")]
     combos = [("1.2DL+1.5LL", [("Dead", 1.2), ("SDL", 1.2)] + [(lv, 1.5) for lv in normal_live], True)]
+    combos.append(("SLS: Gravity", dead + [(lv, 1.0) for lv in normal_live], False))
     if balcony_edge_live_loads:
         balcony_live = [lv for lv in normal_live if lv != "LiveBalcony"] + ["LiveBalconyEdge"]
         combos.append(("1.2DL+1.5LL:BalconyEdge",
@@ -507,6 +509,8 @@ def structural_model(b, load_standard="IS875"):
         "stair_point_loads": stair_point_loads, "stair_base_supports": stair_base_supports,
         "stair_support_columns": stair_support_columns,
         "stair": stair_info, "load_standard": load_standard,
+        "foundation": {"bearing_kpa": br.allowable_bearing_kpa, "depth_m": br.foundation_depth_m,
+                       "soil_weight": br.soil_unit_weight_kn_m3},
         "seis": seis, "LIVES": LIVES, "EQ": EQ, "combos": combos,
         "mass": [("SDL", 1), ("Live", lam), ("LiveStorage", lam_s), ("LiveRoof", lam_r)]
                 + ([("LiveStair", lam)] if stair_areas else [])
@@ -519,6 +523,300 @@ def structural_model(b, load_standard="IS875"):
 
 class ETABSAgent(Agent):
     name = "ETABSAgent"
+
+    def _surface_foundation_checks(self, M, S, bases, slabs, stairs, column_size):
+        from ..structural_screening import footing_trial, slab_trial
+        result = {"status": "preliminary", "footings": [], "slabs": [], "issues": [],
+                  "foundation_inputs": S["foundation"]}
+        try:
+            self._ok(M.SelectObj.ClearSelection(), "clear selection")
+            for p in bases:
+                self._ok(M.PointObj.SetSelected(p, True), "select base joint")
+            self._ok(M.Results.Setup.DeselectAllCasesAndCombosForOutput(), "clear results")
+            for nm, _, strength in S["combos"]:
+                if not strength:
+                    self._ok(M.Results.Setup.SetComboSelectedForOutput(nm), "select service combination")
+            r = M.Results.JointReact("", 3, 0, *([[] for _ in range(11)]))
+            self._ok(r, "base reactions")
+            reactions = {p: [] for p in bases}
+            for i in range(r[0]):
+                p = str(r[1][i])
+                if p not in reactions:
+                    continue
+                values = [float(r[j][i]) for j in (8, 9, 10)]
+                if not all(math.isfinite(v) for v in values):
+                    raise ValueError("Non-finite base reaction")
+                reactions[p].append(dict(zip(("p", "mx", "my"), values), case=str(r[3][i])))
+            for n, (p, xy) in enumerate(sorted(bases.items(), key=lambda x: x[1]), 1):
+                rows = reactions[p]
+                trial = footing_trial(rows, column_size / 1000, S["foundation"])
+                result["footings"].append(dict(trial, tag=f"F{n}", x=xy[0], y=xy[1], reactions=rows))
+            if any(not f["reactions"] for f in result["footings"]):
+                result["issues"].append("Some column base reactions are unavailable.")
+        except Exception as ex:
+            result["issues"].append(f"Footing reactions unavailable: {ex}")
+        try:
+            self._ok(M.SelectObj.ClearSelection(), "clear selection")
+            self._ok(M.Results.Setup.DeselectAllCasesAndCombosForOutput(), "clear results")
+            for nm, _, strength in S["combos"]:
+                if strength:
+                    self._ok(M.Results.Setup.SetComboSelectedForOutput(nm), "select strength combination")
+            areas = {}
+            for (_, story), nm in slabs.items():
+                areas[nm] = (story, "floor slab", 100 if story == "MUMTY" else round(S["slab_t"] * 1000))
+            for nm, area in stairs:
+                areas[nm] = (area["story"], area["kind"], round(S["slab_t"] * 1000))
+            for nm in areas:
+                self._ok(M.AreaObj.SetSelected(nm, True), "select shell")
+            r = M.Results.AreaForceShell("", 3, 0, *([[] for _ in range(23)]))
+            self._ok(r, "shell forces")
+            groups = {}
+            for i in range(r[0]):
+                nm = str(r[1][i])
+                if nm not in areas:
+                    continue
+                key = areas[nm]
+                m11, m22, m12, v13, v23 = (float(r[j][i]) for j in (14, 15, 16, 20, 21))
+                if not all(math.isfinite(v) for v in (m11, m22, m12, v13, v23)):
+                    raise ValueError("Non-finite shell force")
+                g = groups.setdefault(key, {"moment_knm_per_m": 0, "shear_kn_per_m": 0, "stations": 0})
+                g["moment_knm_per_m"] = max(g["moment_knm_per_m"], abs(m11) + abs(m12), abs(m22) + abs(m12))
+                g["shear_kn_per_m"] = max(g["shear_kn_per_m"], abs(v13), abs(v23))
+                g["stations"] += 1
+            for (story, kind, thickness), g in sorted(groups.items()):
+                trial = slab_trial(g["moment_knm_per_m"], thickness)
+                result["slabs"].append(dict(g, story=story, kind=kind, thickness_mm=thickness, trial=trial,
+                                            status="flexure screen only" if trial else "resize or review"))
+            if len(groups) != len(set(areas.values())):
+                result["issues"].append("Some slab or stair shell results are missing.")
+        except Exception as ex:
+            result["issues"].append(f"Slab and stair forces unavailable: {ex}")
+        finally:
+            M.SelectObj.ClearSelection()
+            M.Results.Setup.DeselectAllCasesAndCombosForOutput()
+        return result
+
+    def _seismic_checks(self, M, S):
+        """Read final analysis results. Missing results never count as a pass."""
+        checks = {"reference": "NBC 105:2025 5.1, 5.5 and 7.3",
+                  "method": "Equivalent static; modal results are diagnostic",
+                  "issues": [], "modes": [], "drifts": []}
+        seis = S["seis"]
+        checks["method_applicability"] = ("Height criterion within 15 m (3.2.1)" if seis["H"] <= 15 else
+                                          "Review 3.2.1 period or regularity criteria; consider dynamic analysis")
+        try:
+            self._ok(M.Results.Setup.DeselectAllCasesAndCombosForOutput(), "clear results")
+            self._ok(M.Results.Setup.SetCaseSelectedForOutput("Modal"), "select modal")
+            r = M.Results.ModalParticipatingMassRatios(0, *([[] for _ in range(16)]))
+            self._ok(r, "modal mass participation")
+            if not r[0]:
+                raise ValueError("No modal participation results")
+            for i in range(r[0]):
+                vals = [float(r[j][i]) for j in (3, 4, 5, 6, 8, 9)]
+                if not all(math.isfinite(v) for v in vals):
+                    raise ValueError("Non-finite modal results")
+                mode = dict(zip(("period_s", "ux", "uy", "sum_ux", "sum_uy"), vals[1:]))
+                # Eigen cases can return StepNum = 0 for every row.
+                mode["mode"] = i + 1
+                checks["modes"].append(mode)
+            last = checks["modes"][-1]
+            checks["mass_status"] = ("90% reached in X and Y" if min(last["sum_ux"], last["sum_uy"]) >= 0.90
+                                     else "More modes or model review required")
+            checks["empirical_period_s"] = seis["T1"]
+            checks["period_note"] = "Compare translational Rayleigh period with 1.25 times empirical period per 5.1; mode 1 may be torsional."
+        except Exception as ex:
+            checks["mass_status"] = "Unavailable"
+            checks["issues"].append(f"Modal results: {ex}")
+        try:
+            self._ok(M.Results.Setup.DeselectAllCasesAndCombosForOutput(), "clear results")
+            for nm, _, _ in S["EQ"]:
+                self._ok(M.Results.Setup.SetCaseSelectedForOutput(nm), f"select {nm}")
+            r = M.Results.StoryDrifts(0, *([[] for _ in range(9)]))
+            self._ok(r, "story drifts")
+            if not r[0]:
+                raise ValueError("No story drift results")
+            for i in range(r[0]):
+                case, raw = str(r[2][i]), abs(float(r[6][i]))
+                if not math.isfinite(raw):
+                    raise ValueError("Non-finite drift")
+                uls = "ULS" in case
+                if not uls and "SLS" not in case:
+                    continue
+                design = raw * (seis["R_mu"] if uls else 1)
+                limit = seis["drift_uls" if uls else "drift_sls"]
+                checks["drifts"].append({"story": str(r[1][i]), "case": case, "direction": str(r[5][i]),
+                                         "raw_ratio": raw, "design_ratio": design, "limit": limit,
+                                         "status": "within limit" if design <= limit else "revise layout"})
+            if not checks["drifts"]:
+                raise ValueError("No ULS or SLS drift results")
+        except Exception as ex:
+            checks["issues"].append(f"Drift results: {ex}")
+        finally:
+            M.Results.Setup.DeselectAllCasesAndCombosForOutput()
+        checks["status"] = ("review required" if checks["issues"] or
+                            seis["H"] > 15 or
+                            checks.get("mass_status") != "90% reached in X and Y" or
+                            any(d["status"] == "revise layout" for d in checks["drifts"])
+                            else "screen within limits")
+        return checks
+
+    def _design_iterations(self, M, path, columns, beams, S, pick, geometry):
+        """Run ETABS design and resize section groups, reanalysing every change.
+
+        The JSON records preliminary checks and outstanding engineering review.
+        All ETABS areas are in m² with the model's kN, m units.
+        """
+        from ..rc_checks import beam_bars, beam_links, column_bars, column_links, next_section
+
+        groups = {"column": {"kind": "column", "width": round(S["col"] * 1000),
+                             "depth": round(S["col"] * 1000), "frames": list(columns)}}
+        for name, (depth, span) in beams.items():
+            key = f"beam_{round(depth * 1000)}"
+            group = groups.setdefault(key, {"kind": "beam", "width": 230, "depth": round(depth * 1000),
+                                            "frames": [], "span_mm": float("inf")})
+            group["frames"].append(name)
+            group["span_mm"] = min(group["span_mm"], span * 1000)
+        history = []
+        report_path = os.path.splitext(path)[0] + "_RC_checks.json"
+        status = "review_required"
+        for iteration in range(1, 7):
+            self._ok(M.DesignConcrete.StartDesign(), "concrete frame design")
+            records, failed = [], set()
+            results_unavailable = False
+            max_beam_dia = 0
+            for key, group in groups.items():
+                w, d = group["width"], group["depth"]
+                for name in group["frames"]:
+                    record = {"frame": name, "group": key, "width_mm": w, "depth_mm": d}
+                    record["geometry"] = geometry[name]
+                    try:
+                        if group["kind"] == "column":
+                            r = M.DesignConcrete.GetSummaryResultsColumn(name, 0, *([[] for _ in range(12)]))
+                            self._ok(r, f"column design results {name}")
+                            if r[0] <= 0 or len(r) < 14:
+                                raise ValueError("no column stations")
+                            options, areas, ratios = list(r[2]), list(r[5]), list(r[6])
+                            errors, warnings = list(r[11]), list(r[12])
+                            if not options or not all(len(r[i]) == len(options) for i in (3, 5, 6, 8, 10)):
+                                raise ValueError("incomplete column results")
+                            if any(not math.isfinite(float(a)) or float(a) < 0 for a in areas):
+                                raise ValueError("invalid column reinforcement results")
+                            required = max((float(a) * 1e6 for a in areas), default=0)
+                            ratio = max((float(v) for v, opt in zip(ratios, options) if opt == 1), default=None)
+                            if ratio is not None and (not math.isfinite(ratio) or ratio < 0):
+                                raise ValueError("invalid column PMM ratio")
+                            bars = column_bars(w, d, required) if all(opt == 2 for opt in options) else None
+                            shear = max(map(float, r[8]), default=0) * 1e6
+                            minor = max(map(float, r[10]), default=0) * 1e6
+                            if any(not math.isfinite(v) or v < 0 for v in (shear, minor)):
+                                raise ValueError("invalid column shear results")
+                            links = column_links(max(shear, minor), w, d)
+                            if bars and links:
+                                bars["trial_links"] = links
+                            else:
+                                bars = None
+                            record.update(required_mm2=required, pmm_ratio=ratio,
+                                          shear_mm2_per_m=shear, minor_shear_mm2_per_m=minor,
+                                          controlling_pmm_combos=sorted(set(map(str, r[4]))))
+                            if ratio is not None and ratio > 1:
+                                bars = None
+                        else:
+                            r = M.DesignConcrete.GetSummaryResultsBeam(name, 0, *([[] for _ in range(14)]))
+                            self._ok(r, f"beam design results {name}")
+                            if r[0] <= 0 or len(r) < 16:
+                                raise ValueError("no beam stations")
+                            errors, warnings = list(r[13]), list(r[14])
+                            if not r[1] or not all(len(r[i]) == len(r[1]) for i in (2, 4, 6, 8, 10, 12)):
+                                raise ValueError("incomplete beam results")
+                            if any(not math.isfinite(float(v)) or float(v) < 0
+                                   for i in (4, 6, 8, 10, 12) for v in r[i]):
+                                raise ValueError("invalid beam reinforcement results")
+                            top = max(map(float, r[4]), default=0) * 1e6
+                            bottom = max(map(float, r[6]), default=0) * 1e6
+                            torsion = max(map(float, r[10]), default=0) * 1e6
+                            # Conservatively reserve the torsion area on each face for this screen.
+                            tb = beam_bars(w, d, max(top + torsion, (bottom + torsion) / 4))
+                            bb = beam_bars(w, d, max(bottom + torsion, (top + torsion) / 2))
+                            shear = max(map(float, r[8]), default=0) * 1e6
+                            torsion_shear = max(map(float, r[12]), default=0) * 1e6
+                            links = (beam_links(shear + torsion_shear, min(tb["effective_depth_mm"],
+                                     bb["effective_depth_mm"]), min(tb["diameter_mm"], bb["diameter_mm"]))
+                                     if tb and bb else None)
+                            bars = {"top": tb, "bottom": bb, "trial_links": links} if tb and bb and links else None
+                            if bars:
+                                max_beam_dia = max(max_beam_dia, tb["diameter_mm"], bb["diameter_mm"])
+                            record.update(top_required_mm2=top, bottom_required_mm2=bottom,
+                                          torsion_required_mm2=torsion,
+                                          shear_mm2_per_m=shear, torsion_transverse_mm2_per_m=torsion_shear,
+                                          controlling_top_combos=sorted(set(map(str, r[3]))),
+                                          controlling_bottom_combos=sorted(set(map(str, r[5]))))
+                            if w < 200 or d > (group["span_mm"] - groups["column"]["width"]) / 4:
+                                record["dimension_error"] = "Beam width or clear span depth limit exceeded"
+                                failed.add(key)
+                        record.update(bars=bars, errors=[str(x) for x in errors if x],
+                                      warnings=[str(x) for x in warnings if x])
+                        if not bars or record["errors"]:
+                            failed.add(key)
+                    except (ValueError, TypeError, IndexError, ETABSError) as ex:
+                        record["errors"] = [str(ex)]
+                        failed.add(key)
+                        if isinstance(ex, (TypeError, IndexError, ETABSError)):
+                            results_unavailable = True
+                    records.append(record)
+            # Beam bar diameter governs the column joint dimension in Annex A 4.2.1.
+            if min(groups["column"]["width"], groups["column"]["depth"]) < 20 * max_beam_dia:
+                failed.add("column")
+            seismic = self._seismic_checks(M, S)
+            if any(d["status"] == "revise layout" for d in seismic["drifts"]):
+                failed.add("column")
+            history.append({"iteration": iteration, "failed_groups": sorted(failed), "members": records,
+                            "seismic_status": seismic["status"]})
+            if results_unavailable:
+                status = "results_unavailable_engineer_review_required"
+                break
+            if not failed:
+                status = "screen_complete_engineer_review_required"
+                break
+            if iteration == 6:
+                break
+            changes = {}
+            for key in sorted(failed):
+                g = groups[key]
+                clear = max(0, g.get("span_mm", 0) - groups["column"]["width"])
+                size = next_section(g["kind"], g["width"], g["depth"], clear)
+                if size is None:
+                    continue
+                changes[key] = size
+            if not changes:
+                break
+            self._ok(M.SetModelIsLocked(False), "unlock model for resizing")
+            for key, (w, d) in changes.items():
+                g = groups[key]
+                section = f"RC_{g['kind']}_{w}X{d}"
+                self._ok(M.PropFrame.SetRectangle(section, "M20", d / 1000, w / 1000), section)
+                ck = S["cracked"]
+                stiffness = ck[g["kind"]]
+                self._ok(M.PropFrame.SetModifiers(section, [1, ck["shear"], ck["shear"], 1,
+                                                            stiffness, stiffness, 1, 1]), "section modifiers")
+                if g["kind"] == "column":
+                    self._ok(M.PropFrame.SetRebarColumn(section, "HYSD500", "HYSD500", 1, 1, 0.04, 4,
+                                                       3, 3, pick(16), pick(8), 0.15, 2, 2, True), "column steel")
+                else:
+                    self._ok(M.PropFrame.SetRebarBeam(section, "HYSD500", "HYSD500", 0.04, 0.04,
+                                                     0, 0, 0, 0), "beam steel")
+                for name in g["frames"]:
+                    self._ok(M.FrameObj.SetSection(name, section), f"resize {name}")
+                g.update(width=w, depth=d)
+            self._ok(M.File.Save(path), "save resized model")
+            self._ok(M.Analyze.RunAnalysis(), "reanalyse resized model")
+        report = {"status": status, "design_code": S["code"], "reference": "NBC 105:2025 Annex A 4.1, 4.2",
+                  "limitations": ["Preliminary reinforcement screening only. Verify shear capacity design, confinement, "
+                                  "joint shear, strong column weak beam, anchorage, drift, deflection and foundations.",
+                                  "Suggested bars are not assigned as final reinforcement. Resized ETABS sections "
+                                  "are not reflected in the architectural DXF."], "iterations": history}
+        with open(report_path, "w", encoding="utf-8") as f:
+            json.dump(report, f, indent=2, allow_nan=False)
+        return {"status": status, "iterations": len(history), "report": report_path}
 
     # ------------------------------------------------------------------------------------------ connection
     @staticmethod
@@ -554,7 +852,7 @@ class ETABSAgent(Agent):
 
     # ------------------------------------------------------------------------------------------ build
     def build(self, b, path, exe=None, attach=False, visible=False, run=False, keep_open=False,
-              load_standard="IS875"):
+              load_standard="IS875", design=False):
         """Build the model in ETABS and save it to `path` (.EDB). exe = ETABS.exe to start (None = newest installed);
         attach = use the ETABS that is already open. Returns a summary dict."""
         S = structural_model(b, load_standard=load_standard)
@@ -573,12 +871,15 @@ class ETABSAgent(Agent):
                 E = helper.CreateObject(exe)
             except Exception as ex:
                 raise ETABSError(f"Could not start ETABS from {exe}: {ex}")
-            self._ok(E.ApplicationStart(), "start ETABS")
+            try:
+                self._ok(E.ApplicationStart(), "start ETABS")
+            except Exception as ex:
+                raise ETABSError(f"Could not start ETABS or connect to its API: {ex}") from ex
             started = True
             if not visible:
                 E.Hide()
         try:
-            summary = self._model(E.SapModel, S, os.path.abspath(path), run)
+            summary = self._model(E.SapModel, S, os.path.abspath(path), run or design, design)
             summary["exe"] = exe if not attach else "(attached)"
             stair = summary["stair"]
             stair_note = (f"; stair {stair['flights']} flights / {stair['landings']} landings, "
@@ -608,8 +909,15 @@ class ETABSAgent(Agent):
                     pass
             elif started and keep_open and not visible:
                 E.Unhide()
+            # ETABS creates a Windows icon sidecar beside the model.
+            # Keep the model and all requested deliverables intact.
+            from pathlib import Path
+            try:
+                Path(path).with_suffix(".ico").unlink(missing_ok=True)
+            except OSError:
+                pass
 
-    def _model(self, M, S, path, run):
+    def _model(self, M, S, path, run, design=False):
         ok = self._ok
         xs, ys, fh = S["xs"], S["ys"], S["fh"]
         ok(M.InitializeNewModel(KN_M_C), "new model (kN, m)")
@@ -672,8 +980,10 @@ class ETABSAgent(Agent):
         X = lambda n: xs[n[0]]
         Y = lambda n: ys[n[1]]
         beam_name, area_name = {}, {}
+        column_frames, beam_frames, frame_geometry = [], {}, {}
         ncol = nbeam = 0
         base_fixed = set()
+        column_bases = {}
         levels = [(S["names"][k], z_of[S["names"][k - 1]] if k > 1 else 0.0) for k in range(1, S["nfl"] + 1)]
         if S["mumty"]:
             levels.append(("MUMTY", z_of[S["names"][S["nfl"]]]))
@@ -692,6 +1002,9 @@ class ETABSAgent(Agent):
                     nm, r = M.FrameObj.AddByCoord(X(n), Y(n), za, X(n), Y(n), zb, "", csec,
                                                   f"C{n[0]}_{n[1]}_{story}{suffix}")
                     ok(r, f"column at {n} {story}{suffix}")
+                    column_frames.append(nm)
+                    frame_geometry[nm] = {"kind": "column", "story": story, "start": [X(n), Y(n), za],
+                                          "end": [X(n), Y(n), zb]}
                     ncol += 1
                     if abs(za) < 1e-6:             # fixed base
                         p1, p2, r = M.FrameObj.GetPoints(nm, "", "")
@@ -700,11 +1013,15 @@ class ETABSAgent(Agent):
                             if abs(zp) < 1e-6:
                                 ok(M.PointObj.SetRestraint(p, [True] * 6), "base restraint")
                                 base_fixed.add(p)
+                                column_bases[p] = (x_, y_)
             for s in segs:
                 nm, r = M.FrameObj.AddByCoord(X(s[0]), Y(s[0]), z1, X(s[1]), Y(s[1]), z1, "",
                                               S["bsec"](beam_depth(S["span_of"](s))), f"B{s[0][0]}{s[0][1]}{s[1][0]}{s[1][1]}_{story}")
                 ok(r, f"beam {s} {story}")
                 beam_name[(s, story)] = nm
+                beam_frames[nm] = (beam_depth(S["span_of"](s)), S["span_of"](s))
+                frame_geometry[nm] = {"kind": "beam", "story": story,
+                                      "start": [X(s[0]), Y(s[0]), z1], "end": [X(s[1]), Y(s[1]), z1]}
                 nbeam += 1
         # slabs
         nslab = 0
@@ -837,7 +1154,7 @@ class ETABSAgent(Agent):
 
         # modal case, combinations, concrete design
         ok(M.LoadCases.ModalEigen.SetCase("Modal"), "modal case")
-        ok(M.LoadCases.ModalEigen.SetNumberModes("Modal", 12, 1), "modal modes")
+        ok(M.LoadCases.ModalEigen.SetNumberModes("Modal", 36, 1), "modal modes")
         for nm, parts, strength in S["combos"]:
             ok(M.RespCombo.Add(nm, 0), f"combination {nm}")
             for case, sf in parts:
@@ -862,5 +1179,20 @@ class ETABSAgent(Agent):
             r = M.Results.ModalPeriod(0, [], [], [], [], [], [], [])
             if r[-1] == 0 and r[0]:
                 out["T1_etabs"] = float(r[4][0])
+            if design:
+                result = self._design_iterations(M, path, column_frames, beam_frames, S, pick, frame_geometry)
+                out["rc_design"] = result
+            out["seismic_checks"] = self._seismic_checks(M, S)
+            if design:
+                from pathlib import Path
+                report_path = Path(result["report"])
+                report = json.loads(report_path.read_text(encoding="utf-8"))
+                column_size = max((r["width_mm"] for r in report["iterations"][-1]["members"]
+                                   if r["geometry"]["kind"] == "column"), default=round(S["col"] * 1000))
+                checks = self._surface_foundation_checks(M, S, column_bases, area_name, stair_area_names, column_size)
+                report["seismic_checks"] = out["seismic_checks"]
+                report["surface_foundation_checks"] = checks
+                report_path.write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
+                out["surface_foundation_checks"] = checks
             ok(M.File.Save(path), "save after analysis")
         return out
