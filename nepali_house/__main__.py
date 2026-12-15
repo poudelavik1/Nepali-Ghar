@@ -80,6 +80,8 @@ def main(argv=None):
     print(f"\nDXF: {dxf}\nReport: {rep}")
     if getattr(b, "rc_package", None):
         print(f"Calculations: {b.rc_package['tex']}\nPDF: {b.rc_package['pdf']}")
+        if b.rc_package.get("details_dxf"):
+            print(f"Foundation and staircase drawings: {b.rc_package['details_dxf']}")
         if not b.rc_package["latex_compiled"]:
             print("PDF used the fallback renderer because LaTeX compilation was unavailable.")
     if a.png:

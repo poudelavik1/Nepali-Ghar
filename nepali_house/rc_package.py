@@ -11,7 +11,8 @@ from pathlib import Path
 import ezdxf
 
 from .output_paths import project_stem
-from .structural_drawing import draw_sheets, section_key, section_points
+from .structural_drawing import (draw_sheets, section_key, section_points, link_outlines,
+                                 link_description, bar_groups, group_callout, leader_path)
 
 
 def consolidate_columns(report):
@@ -24,13 +25,11 @@ def consolidate_columns(report):
             x, y = g["start"][:2]
             groups.setdefault((g["story"], round(x, 4), round(y, 4), r["width_mm"], r["depth_mm"]), []).append(r)
     for (*_, w, d), rows in groups.items():
-        if len(rows) < 2:
-            continue
         bars = None
         if all(r.get("bars") for r in rows):
             bars = column_bars(w, d, max(r.get("required_mm2", 0) for r in rows))
             links = column_links(max(max(r.get("shear_mm2_per_m", 0), r.get("minor_shear_mm2_per_m", 0))
-                                     for r in rows), w, d)
+                                     for r in rows), w, d, bars)
             if bars and links:
                 bars["trial_links"] = links
             else:
@@ -61,7 +60,7 @@ def check_footing_locations(b, report):
 
 def preliminary_report(b):
     """Frame geometry only. No reinforcement is inferred without ETABS results."""
-    from .agents.etabs import structural_model, beam_depth
+    from .agents.etabs import structural_model
     s = structural_model(b)
     members = []
     levels = [(s["names"][k], (k-1)*s["fh"], k*s["fh"], s["nodes"], s["segs"])
@@ -77,7 +76,8 @@ def preliminary_report(b):
                             "depth_mm": round(s["col"]*1000), "bars": None,
                             "geometry": {"kind": "column", "story": story, "start": point(n,z0), "end": point(n,z1)}})
         for a, c in segs:
-            d = round(beam_depth(s["span_of"]((a,c)))*1000)
+            depths = s["mumty_beam_depths"] if story=="MUMTY" else s["floor_beam_depths"]
+            d = round(depths[(a,c)]*1000)
             members.append({"frame": f"B{a}_{c}_{story}", "group": f"beam_{d}", "width_mm": 230,
                             "depth_mm": d, "bars": None,
                             "geometry": {"kind": "beam", "story": story, "start": point(a,z1), "end": point(c,z1)}})
@@ -93,27 +93,35 @@ def tex_text(value):
 
 def section_tex(r):
     kind, w, d, bars = r["geometry"]["kind"], r["width_mm"], r["depth_mm"], r.get("bars")
-    scale = 3.0 / max(w, d)
+    scale = 4.0 / max(w, d)
     W, H = w*scale, d*scale
     out = [r"\begin{tikzpicture}[x=1cm,y=1cm]", f"\\draw[thick] (0,0) rectangle ({W:.3f},{H:.3f});"]
     if bars:
-        c = 40*scale
-        out.append(f"\\draw[green!45!black,thick] ({c:.3f},{c:.3f}) rectangle ({W-c:.3f},{H-c:.3f});")
+        diameter = bars["trial_links"]["diameter_mm"]
+        c = (40+diameter/2)*scale
+        for outline in link_outlines(kind,w,d,bars):
+            path = " -- ".join(f"({x*scale:.4f},{y*scale:.4f})" for x,y in outline)
+            out.append(f"\\draw[green!45!black,line width=0.45pt,line join=round] {path} -- cycle;")
         for x, y, dia in section_points(kind, w, d, bars):
             out.append(f"\\fill[red!70!black] ({x*scale:.3f},{y*scale:.3f}) circle ({dia*scale/2:.3f}cm);")
-        points = section_points(kind, w, d, bars)
-        if kind == "beam":
-            top = max(points, key=lambda p: (p[1], p[0]))
-            bottom = min(points, key=lambda p: (p[1], -p[0]))
-            out += [f"\\draw[->] ({W+0.9:.3f},{H+0.2:.3f}) node[right]{{Top {bars['top']['count']} x {bars['top']['diameter_mm']} mm}} -- ({top[0]*scale:.3f},{top[1]*scale:.3f});",
-                    f"\\draw[->] ({W+0.9:.3f},{-0.2:.3f}) node[right]{{Bottom {bars['bottom']['count']} x {bars['bottom']['diameter_mm']} mm}} -- ({bottom[0]*scale:.3f},{bottom[1]*scale:.3f});"]
-        else:
-            out.append(f"\\draw[->] ({W+0.8:.3f},{H:.3f}) node[right]{{{bars['count']} x {bars['diameter_mm']} mm}} -- ({points[-1][0]*scale:.3f},{points[-1][1]*scale:.3f});")
-        out.append(f"\\draw[green!45!black,->] ({W+0.8:.3f},{H/2:.3f}) node[right]{{{bars['trial_links']['diameter_mm']} mm link}} -- ({W-c:.3f},{H/2:.3f});")
+        groups=bar_groups(kind,w,d,bars)
+        for j,(name,pts) in enumerate(groups):
+            yy=H+0.7-j*(H+1.4)/max(1,len(groups)-1)
+            junction=f"({W+0.7:.3f},{yy:.3f})"
+            label,pts=group_callout(name,pts)
+            for x,y,_ in pts:
+                path=leader_path(name,(x*scale,y*scale),W,H,(W+0.7,yy),0.2)
+                coords=" -- ".join(f"({a:.3f},{b:.3f})" for a,b in path)
+                out.append(r"\draw[thin] "+coords+";")
+            out.append(f"\\node[right] at {junction} {{{label}}};")
+        link=bars["trial_links"]
+        ly=H*0.28 if kind=="column" else H/2
+        legs=(f"V{link.get('legs_vertical',2)}/H{link.get('legs_horizontal',2)}"
+              if kind=="column" else f"{link.get('legs',2)}L")
+        out.append(f"\\draw[green!45!black,->] ({W+0.7:.3f},{ly:.3f}) node[right]{{{link['diameter_mm']} mm {legs} @ {link['spacing_mm']} mm}} -- ({W-c:.3f},{ly:.3f});")
     else:
         out.append(f"\\node at ({W/2:.3f},{H/2:.3f}) {{Pending}};")
-    out += [f"\\node[below] at ({W/2:.3f},0) {{{w} mm}};",
-            f"\\node[left] at (0,{H/2:.3f}) {{{d} mm}};", r"\end{tikzpicture}"]
+    out += [f"\\node[below] at ({W/2:.3f},-1.5) {{{w} x {d} mm}};", r"\end{tikzpicture}"]
     return "\n".join(out)
 
 
@@ -135,6 +143,10 @@ def calculation_tex(b, report):
              r"Trial bars and footing sizes are preliminary. Verify joints, capacity design shear, confinement, "
              r"anchorage, serviceability and foundation design with a structural engineer.",
              r"\section*{Sizing iterations}"]
+    if report.get("beam_grid_line_rule"):
+        lines.append("Beams along a grid line on the same storey share a section and reinforcement trial. "
+                     "Top, bottom and transverse steel are screened against the governing beam demands "
+                     "along the line." + r"\par")
     for it in report["iterations"]:
         lines.append(f"Iteration {it['iteration']}: {len(it['members'])} frame segments. " +
                      "Groups requiring review: " + tex_text(", ".join(it.get("failed_groups", [])) or "none recorded") + r"\par")
@@ -176,14 +188,46 @@ def calculation_tex(b, report):
                 lines.append(f"Maximum combined ETABS shear and torsion steel demand "
                              f"${demand:.1f}\\,\\mathrm{{mm}}^2/\\mathrm{{m}}$.")
             link = bars["trial_links"]
+            legs=min(link.get("legs_vertical",link.get("legs",2)),link.get("legs_horizontal",link.get("legs",2)))
             lines.append(f"Trial links {link['diameter_mm']} mm at {link['spacing_mm']} mm. "
-                         f"Two legs provide ${2*math.pi*link['diameter_mm']**2/4*1000/link['spacing_mm']:.1f}"
+                         f"{link_description(kind,bars)}. At least {legs} legs provide ${legs*math.pi*link['diameter_mm']**2/4*1000/link['spacing_mm']:.1f}"
                          r"\,\mathrm{mm}^2/\mathrm{m}$. "
                          r"Green line indicates the outer link. Red circles indicate longitudinal bars. "
-                         r"Nominal cover shown is 40 mm. Verify tie legs, crossties and end zones.")
+                         r"Nominal cover is 40 mm. ")
+            if kind == "beam":
+                side=bars.get("side_face")
+                if side:
+                    lines.append(f"Side-face trial: {side['count_per_face']} bars of "
+                                 f"{side['diameter_mm']} mm on each face. "
+                                 "Based on IS 456 clause 26.5.1.3.")
+                if any(x.get("torsion_required_mm2",0)>0 for x in rows):
+                    lines.append("Torsion perimeter reinforcement and anchorage require separate design review.")
+                lines.append(r"Vertical stirrups and any internal crossties are shown schematically. "
+                             r"Verify hooks, capacity shear and end-zone spacing.")
+            else:
+                lines.append(r"The outer hoop and internal crossties are shown schematically. "
+                             r"V and H denote vertical and horizontal legs in the section. "
+                             r"Verify hook engagement, capacity shear and joint confinement.")
         else:
             lines.append(r"\textbf{Reinforcement pending.} Obtain analysis demands and complete design before detailing.")
         lines.append(r"\par")
+    from .frame_elevation import beam_schedules
+    schedules = {group: s for group,s in beam_schedules(last).items() if s}
+    if schedules:
+        lines += [r"section*{Grid-line beam reinforcement elevations}",
+                  r"See the GE sheets in the structural DXF. The schedule uses NBC 105:2025 Annex A 4.1.2 and 4.1.3 "
+                  r"for the trial end zones, first link position and midspan spacing limit. "
+                  r"Each schedule is screened against the whole grid-line demand envelope. "
+                  r"The longitudinal bar trial is carried through the drawn span. "
+                  r"Verify capacity shear, torsion, additional yielding zones, development length and cutoffs.",
+                  r"\begin{longtable}{lrrrr}",
+                  r"\toprule Grid-line group & Link & End length & End spacing & Middle spacing \\",
+                  r" & mm / legs & mm & mm & mm \\ \midrule \endhead"]
+        for group,s in schedules.items():
+            lines.append(f"{tex_text(group)} & {s['diameter_mm']}/{s['legs']} & {s['end_length_mm']:.0f} "
+                         f"& {s['end_spacing_mm']} & {s['middle_spacing_mm']} " + r"\\")
+        lines += [r"\bottomrule\end{longtable}",
+                  r"End-zone lengths are measured from the support faces. If end zones overlap, keep the end spacing throughout."]
     from .screening_report import screening_tex
     lines.extend(screening_tex(report, tex_text))
     lines.append(r"\section*{Review notes} The bar positions are schematic. Verify concrete cover for exposure, bar spacing, "
@@ -216,14 +260,21 @@ def fallback_pdf(path, b, report):
         x, y = 85, page_h-340
         pdf.rect(x, y, w*scale, d*scale)
         if bars:
-            c = 40*scale
             pdf.setStrokeColorRGB(0, .45, 0)
-            pdf.rect(x+c, y+c, (w-80)*scale, (d-80)*scale)
+            pdf.setLineWidth(.45)
+            for outline in link_outlines(kind,w,d,bars):
+                path=pdf.beginPath()
+                path.moveTo(x+outline[0][0]*scale,y+outline[0][1]*scale)
+                for a,z in outline[1:]:
+                    path.lineTo(x+a*scale,y+z*scale)
+                path.close()
+                pdf.drawPath(path)
+            pdf.setLineWidth(1)
             pdf.setFillColorRGB(.75, 0, 0)
             for bx, by, dia in section_points(kind, w, d, bars):
                 pdf.circle(x+bx*scale, y+by*scale, dia*scale/2, stroke=0, fill=1)
             label(x+w*scale+12, y+d*scale-10, "Top bars" if kind == "beam" else "Perimeter bars")
-            label(x+w*scale+12, y+d*scale/2, "Outer link")
+            label(x+w*scale+12, y+d*scale/2, link_description(kind,bars))
             if kind == "beam":
                 label(x+w*scale+12, y+10, "Bottom bars")
         else:
@@ -239,11 +290,16 @@ def fallback_pdf(path, b, report):
                 y -= 18
             link = bars["trial_links"]
             label(45, y, f"Trial links: {link['diameter_mm']} mm at {link['spacing_mm']} mm. Cover shown 40 mm.")
+            y -= 18
+            label(45, y, link_description(kind,bars) + ". Verify hooks and capacity design.")
+            if kind == "column":
+                y -= 18
+                label(45, y, "Crossties and confinement require separate design.")
         else:
             label(45, y, "Reinforcement pending analysis.")
         y -= 35
         label(45, y, "Trial details require engineer review. Verify confinement, anchorage and joints.")
-        label(45, y-18, "Slabs, stairs and foundations require separate design.")
+        label(45, y-18, "See structural screening and trial details for slabs, stairs and foundations.")
         label(45, 45, "PDF rendered from the same data. Editable LaTeX source accompanies this file.")
         pdf.showPage()
     # Keep the analysis results in the PDF even without a LaTeX installation.
@@ -266,6 +322,8 @@ def fallback_pdf(path, b, report):
                 label(45, y, row)
                 y -= 15
         pdf.showPage()
+    from .report_figures import draw_pdf_details
+    draw_pdf_details(pdf, report)
     pdf.save()
 
 
@@ -280,8 +338,29 @@ def write_package(b, dxf_path, report=None):
     consolidate_columns(report)
     check_footing_locations(b, report)
     doc = ezdxf.readfile(dxf)
+    # Refresh the developed house section with the latest footing trials.
+    from .house_section import draw_house_section
+    m = doc.modelspace()
+    title = next((e for e in m if e.dxftype() == "TEXT" and e.dxf.layer == "HS_NOTE"
+                  and e.dxf.text.startswith("DEVELOPED SECTION A-A")), None)
+    section_origin = (title.dxf.insert.x, -30) if title else None
+    for e in list(m):
+        if e.dxf.layer in ("HS_CUT", "HS_BEYOND", "HS_NOTE"):
+            m.delete_entity(e)
+    draw_house_section(b, doc, report, section_origin)
     draw_sheets(doc, b, report)
+    from .foundation_stair_drawing import LAYERS as detail_layers, draw_foundation_stairs, write_detail_dxf
+    from ezdxf import bbox
+    modelspace = doc.modelspace()
+    for entity in list(modelspace):
+        if entity.dxf.layer in detail_layers:
+            modelspace.delete_entity(entity)
+    ext = bbox.extents(modelspace)
+    detail_top = ext.extmin.y - 5 if ext.has_data else -150
+    draw_foundation_stairs(doc, b, report, (0, detail_top))
     doc.saveas(dxf)
+    details = dxf.with_name(dxf.stem + "_foundation_staircase.dxf")
+    write_detail_dxf(b, report, details)
     stem = dxf.parent / (project_stem(b.brief) + "_RC_calculations")
     tex, pdf = Path(str(stem)+".tex"), Path(str(stem)+".pdf")
     tex.write_text(calculation_tex(b, report), encoding="utf-8")
@@ -300,4 +379,4 @@ def write_package(b, dxf_path, report=None):
                 pass
     if not compiled:
         fallback_pdf(pdf, b, report)
-    return {"tex": str(tex), "pdf": str(pdf), "latex_compiled": compiled}
+    return {"tex": str(tex), "pdf": str(pdf), "details_dxf": str(details), "latex_compiled": compiled}

@@ -94,6 +94,9 @@ def load_into_state(d):
     s["importance"] = float(d.get("importance") or 1.0)
     for k, default in (("allowable_bearing_kpa", 0.0), ("foundation_depth_m", 1.5), ("soil_unit_weight_kn_m3", 18.0)):
         s[k] = float(d.get(k, default))
+    s["allowable_bearing_kpa"] = s["allowable_bearing_kpa"] or 150.0
+    s["bearing_verified"] = bool(d.get("bearing_verified", False))
+    s["stair_waist_mm"] = int(d.get("stair_waist_mm", 200))
     s["budget_lakh"] = float(d.get("budget_npr", 0) or 0) / 1e5
 
 
@@ -107,7 +110,7 @@ KEEP = ["name", "owner", "plot_kitta", "ward", "plot_area_local", "units", "nort
         "plot_depth", "use_type", "style", "municipality", "floors", "bedrooms", "terrace_floor", "parking", "garden",
         "vastu_mode", "daylight", "kitchen_style", "ceiling", "finish", "budget_lakh", "design_level",
         "daylight_strategy", "footprint", "seismic_zone", "soil_type", "importance",
-        "allowable_bearing_kpa", "foundation_depth_m", "soil_unit_weight_kn_m3"]
+        "allowable_bearing_kpa", "foundation_depth_m", "soil_unit_weight_kn_m3", "bearing_verified", "stair_waist_mm"]
 for _k in KEEP:
     if _k in st.session_state:
         st.session_state[_k] = st.session_state[_k]
@@ -208,6 +211,9 @@ def etabs_panel():
                                      load_standard=st.session_state.get("etabs_load_standard", "IS875"),
                                      design=True)
                 st.session_state["etabs_result"] = s
+                for key in list(st.session_state):
+                    if key.startswith("fd_") or key == "foundation_applied":
+                        del st.session_state[key]
                 res = st.session_state.get("result") or {}
                 revision = s.get("layout_revision") or {}
                 if res.get("dxf") and revision.get("final_column_m", 0) > revision.get("initial_column_m", 0):
@@ -292,6 +298,8 @@ def form_to_dict():
         d[k] = s[k]
     for k, default in (("allowable_bearing_kpa", 0.0), ("foundation_depth_m", 1.5), ("soil_unit_weight_kn_m3", 18.0)):
         d[k] = s.get(k, default)
+    d["bearing_verified"] = s.get("bearing_verified", False)
+    d["stair_waist_mm"] = s.get("stair_waist_mm", 200)
     d["budget_npr"] = int(round(float(s["budget_lakh"]) * 1e5))
     return d
 
@@ -370,6 +378,28 @@ def validate_analysis_result():
     return []
 
 
+def validate_foundation_result():
+    errors = validate_analysis_result()
+    if errors:
+        return errors
+    s = st.session_state["etabs_result"]
+    if not (s.get("surface_foundation_checks") or {}).get("footings"):
+        return ["Foundation reactions are unavailable. Run ETABS analysis first."]
+    applied = st.session_state.get("foundation_applied")
+    current = tuple(st.session_state.get(k) for k in ("fd_bearing", "fd_depth", "fd_weight", "fd_verified"))
+    if applied is not None and current != applied:
+        return ["Apply the changed foundation inputs before continuing."]
+    return []
+
+
+def clear_bearing_confirmation():
+    st.session_state["bearing_verified"] = False
+
+
+def clear_foundation_confirmation():
+    st.session_state["fd_verified"] = False
+
+
 def step_navigation(step, next_label, validator=None):
     previous, forward = st.columns([1, 5])
     if step > 1 and previous.button("← Back", key=f"wizard_back_{step}"):
@@ -389,7 +419,8 @@ def step_navigation(step, next_label, validator=None):
                         "Change the recorded area only after checking the lalpurja or survey.")
         else:
             if step <= 2:
-                for key in ("result", "designed", "etabs_result"):
+                for key in ("result", "designed", "etabs_result", "foundation_applied",
+                            "fd_bearing", "fd_depth", "fd_weight", "fd_verified"):
                     st.session_state.pop(key, None)
             st.session_state["wizard_step"] = step + 1
             st.rerun()
@@ -502,8 +533,8 @@ with st.sidebar:
 
 st.title("Nepali House Drawing System")
 wizard_step = int(st.session_state.setdefault("wizard_step", 1))
-st.caption(f"Step {wizard_step} of 6: Land → House → Layout → Analysis → Reinforcement → Revision and drawings")
-st.progress((wizard_step - 1) / 5)
+st.caption(f"Step {wizard_step} of 7: Land → House → Layout → Analysis → Reinforcement → Foundations → Drawings")
+st.progress((wizard_step - 1) / 6)
 
 # ----------------------------------------------------------------------------- 1. land
 if wizard_step == 1:
@@ -644,10 +675,16 @@ elif wizard_step == 2:
                  help="1.0 ordinary houses; 1.25 / 1.5 for schools, hospitals and similar.")
     st.subheader("Foundation inputs")
     c1, c2, c3 = st.columns(3)
-    c1.number_input("Gross allowable soil bearing (kPa)", min_value=0.0, value=0.0, step=10.0,
-                    key="allowable_bearing_kpa", help="Use the geotechnical report value. Zero leaves footing size pending.")
+    c1.number_input("Gross allowable soil bearing (kPa)", min_value=0.0, value=150.0, step=10.0,
+                    key="allowable_bearing_kpa", on_change=clear_bearing_confirmation,
+                    help="150 kPa is an illustrative default. Enter the site geotechnical value.")
     c2.number_input("Trial foundation depth (m)", min_value=0.5, value=1.5, step=0.1, key="foundation_depth_m")
     c3.number_input("Backfill unit weight (kN/m³)", min_value=1.0, value=18.0, step=1.0, key="soil_unit_weight_kn_m3")
+    st.checkbox("Bearing value confirmed by a geotechnical report", key="bearing_verified")
+    st.caption("Unconfirmed values are used for preliminary drawings only. Verify bearing, groundwater and settlement on site.")
+    st.number_input("Trial stair waist and landing thickness (mm)", min_value=100, max_value=500,
+                    value=200, step=25, key="stair_waist_mm",
+                    help="If stair flexure checks fail, review the model and revise this trial thickness before reanalysis.")
     c1, c2, c3, c4 = st.columns(4)
     c1.number_input("Floors", 1, 5, key="floors")
     c2.number_input("Bedrooms", 1, 8, key="bedrooms")
@@ -820,7 +857,7 @@ elif wizard_step == 4:
 
 # ----------------------------------------------------------------------------- 5. reinforcement
 elif wizard_step == 5:
-    step_navigation(5, "Next: Revision and drawings →", validate_analysis_result)
+    step_navigation(5, "Next: Foundation design →", validate_analysis_result)
     import json
     s = st.session_state.get("etabs_result") or {}
     if not s.get("rc_design"):
@@ -845,6 +882,9 @@ elif wizard_step == 5:
             st.dataframe(pd.DataFrame(rows), use_container_width=True)
         else:
             st.warning("Shell results are unavailable. Slab reinforcement remains pending.")
+        if any(not slab.get("trial") and slab["kind"] != "floor slab" for slab in checks.get("slabs", [])):
+            st.warning("Some stair sections need redesign. Review supports and force peaks, then revise the stair "
+                       "thickness in House details and rerun analysis.")
         st.subheader("Isolated footings")
         footings = [{k: f.get(k) for k in ("tag", "x", "y", "size_m", "qmax_kpa", "status", "location_notes")}
                     for f in checks.get("footings", [])]
@@ -852,17 +892,80 @@ elif wizard_step == 5:
             st.dataframe(pd.DataFrame(footings), use_container_width=True)
         for issue in checks.get("issues", []):
             st.warning(issue)
-        st.warning("Trial reinforcement and footing bearing sizes need an engineer's review. "
-                   "Enter a geotechnical gross allowable bearing value in House details for footing sizing.")
+        st.warning("Trial reinforcement and footing sizes need an engineer's review. "
+                   "The default bearing value is illustrative. Enter the site value in House details.")
         package = s.get("rc_package", {})
         for label, key in (("Calculation PDF", "pdf"), ("Editable LaTeX", "tex")):
             if package.get(key):
                 file = Path(package[key])
                 st.download_button(label, file.read_bytes(), file_name=file.name)
 
-# ----------------------------------------------------------------------------- 6. revision and drawings
+# ----------------------------------------------------------------------------- 6. foundation design
 elif wizard_step == 6:
-    step_navigation(6, None)
+    import json
+    from nepali_house.structural_screening import refresh_foundations
+    from nepali_house.rc_package import check_footing_locations, write_package
+    step_navigation(6, "Next: Revision and drawings →", validate_foundation_result)
+    designed = st.session_state.get("designed")
+    s = st.session_state.get("etabs_result") or {}
+    st.subheader("Foundation design")
+    if not designed or not s.get("rc_design"):
+        st.info("Run structural analysis first.")
+    else:
+        _, b = designed
+        st.session_state.setdefault("fd_bearing", b.brief.allowable_bearing_kpa or 150.0)
+        st.session_state.setdefault("fd_depth", b.brief.foundation_depth_m)
+        st.session_state.setdefault("fd_weight", b.brief.soil_unit_weight_kn_m3)
+        st.session_state.setdefault("fd_verified", b.brief.bearing_verified)
+        keys = ("fd_bearing", "fd_depth", "fd_weight", "fd_verified")
+        st.session_state.setdefault("foundation_applied", tuple(st.session_state[k] for k in keys))
+        st.number_input("Gross allowable bearing (kPa)", min_value=1.0, step=10.0, key="fd_bearing",
+                        on_change=clear_foundation_confirmation)
+        st.number_input("Founding depth (m)", min_value=0.5, step=0.1, key="fd_depth")
+        st.number_input("Backfill unit weight (kN/m³)", min_value=1.0, step=1.0, key="fd_weight")
+        st.checkbox("Confirmed by geotechnical report", key="fd_verified")
+        st.warning("The 150 kPa default is illustrative. Confirm site bearing, groundwater, settlement and "
+                   "foundation depth with a geotechnical professional.")
+        if st.button("Update foundation design and drawings"):
+            try:
+                path = Path(s["rc_design"]["report"])
+                report = json.loads(path.read_text(encoding="utf-8"))
+                b.brief.allowable_bearing_kpa = st.session_state["fd_bearing"]
+                b.brief.foundation_depth_m = st.session_state["fd_depth"]
+                b.brief.soil_unit_weight_kn_m3 = st.session_state["fd_weight"]
+                b.brief.bearing_verified = st.session_state["fd_verified"]
+                refresh_foundations(report, b.brief)
+                check_footing_locations(b, report)
+                package = write_package(b, st.session_state["result"]["dxf"], report)
+                path.write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
+                res = st.session_state["result"]
+                input_file = Path(res["folder"]) / (project_stem(b.brief) + ".yaml")
+                if input_file.exists():
+                    saved = yaml.safe_load(input_file.read_text(encoding="utf-8")) or {}
+                    saved.update(allowable_bearing_kpa=b.brief.allowable_bearing_kpa,
+                                 foundation_depth_m=b.brief.foundation_depth_m,
+                                 soil_unit_weight_kn_m3=b.brief.soil_unit_weight_kn_m3,
+                                 bearing_verified=b.brief.bearing_verified)
+                    input_file.write_text(yaml.safe_dump(saved, sort_keys=False, allow_unicode=True), encoding="utf-8")
+                s["surface_foundation_checks"] = report["surface_foundation_checks"]
+                s["rc_package"] = package
+                b.rc_package = package
+                st.session_state["etabs_result"] = s
+                st.session_state["foundation_applied"] = tuple(st.session_state[k] for k in keys)
+                st.success("Foundation calculations and drawings updated.")
+            except (ValueError, OSError) as ex:
+                st.error(str(ex))
+        feet = (s.get("surface_foundation_checks") or {}).get("footings", [])
+        if feet:
+            st.dataframe(pd.DataFrame([{k: f.get(k) for k in ("tag", "size_m", "trial_thickness_m",
+                "bar_diameter_mm", "bar_spacing_mm", "bearing_source", "status", "location_notes")} for f in feet]),
+                use_container_width=True)
+        st.caption("Trial checks require engineering review of settlement, sliding, punching with moment transfer, "
+                   "anchorage, foundation ties and boundary conditions.")
+
+# ----------------------------------------------------------------------------- 7. revision and drawings
+elif wizard_step == 7:
+    step_navigation(7, None)
     st.subheader("Column revision and structural drawings")
     s = st.session_state.get("etabs_result") or {}
     revision = s.get("layout_revision") or {}
@@ -887,4 +990,8 @@ elif wizard_step == 6:
         file = Path(s["path"])
         st.caption(f"Owner output folder: {file.parent}")
         st.download_button("ETABS model", file.read_bytes(), file_name=file.name)
+    details = (s.get("rc_package") or {}).get("details_dxf")
+    if details and Path(details).exists():
+        file = Path(details)
+        st.download_button("Foundation and staircase drawings", file.read_bytes(), file_name=file.name)
     st.warning("Preliminary outputs require review and approval by a qualified structural engineer.")

@@ -138,6 +138,7 @@ def structural_model(b, load_standard="IS875"):
     int_t = R["structure"].get("internal_wall_thickness", ext_t)
     col = max(R["structure"]["column_size"], 0.35 if nfl <= 4 else 0.40)
     slab_t = R.get("slab_depth", 0.125)
+    stair_t = br.stair_waist_mm / 1000
     mumty = br.terrace_floor and stair_cell is not None
     mh = R.get("mumty_height", 2.7)
     names = {k: f"Story{k}" for k in range(1, nfl + 1)}
@@ -155,7 +156,21 @@ def structural_model(b, load_standard="IS875"):
                              ((i + 1, j), (i + 1, j + 1))})
     span_of = lambda s: abs(g.xs[s[1][0]] - g.xs[s[0][0]]) + abs(g.ys[s[1][1]] - g.ys[s[0][1]])
     bsec = lambda d: f"B230X{round(d * 1000)}"
-    depths = sorted({beam_depth(span_of(s)) for s in segs})
+    from ..rc_checks import beam_grid_line
+
+    def uniform_depths(spans):
+        lines = {}
+        keys = {}
+        for segment in spans:
+            a, c = segment
+            key = beam_grid_line((g.xs[a[0]],g.ys[a[1]]), (g.xs[c[0]],g.ys[c[1]]))
+            keys[segment] = key
+            lines[key] = max(lines.get(key,0), beam_depth(span_of(segment)))
+        return {segment: lines[key] for segment,key in keys.items()}
+
+    floor_depths = uniform_depths(segs)
+    mumty_depths = uniform_depths(mumty_segs)
+    depths = sorted(set(floor_depths.values()) | set(mumty_depths.values()))
     csec = f"C{round(col * 1000)}X{round(col * 1000)}"
 
     def has_slab(c, k):
@@ -192,7 +207,7 @@ def structural_model(b, load_standard="IS875"):
             pb = (mx + 0.05, my) if vert else (mx, my + 0.05)
             ca = (i0 - 1, j0) if vert else (i0, j0 - 1)
             ina, inb = ca in built, (i0, j0) in built
-            depth, Lseg = beam_depth(span_of(s)), span_of(s)
+            depth, Lseg = floor_depths[s], span_of(s)
             is_parapet = False
             if on_roof:
                 ra = room_at(f, *pa) if (ina and br.terrace_floor) else None
@@ -500,7 +515,9 @@ def structural_model(b, load_standard="IS875"):
         "xs": [x - ox for x in g.xs], "ys": [y - oy for y in g.ys], "fh": fh, "nfl": nfl, "stories": stories,
         "names": names, "mumty": mumty, "mh": mh, "stair_cell": stair_cell, "nodes": nodes, "segs": segs,
         "mumty_nodes": mumty_nodes, "mumty_segs": mumty_segs, "slabs": slabs, "col": col, "csec": csec,
-        "depths": depths, "bsec": bsec, "span_of": span_of, "slab_t": slab_t, "line_loads": line_loads,
+        "depths": depths, "bsec": bsec, "span_of": span_of, "slab_t": slab_t, "stair_t": stair_t,
+        "floor_beam_depths": floor_depths, "mumty_beam_depths": mumty_depths,
+        "line_loads": line_loads,
         "area_sdl": area_sdl, "area_live": area_live, "stair_areas": stair_areas,
         "parapet_live_loads": parapet_live_loads,
         "parapet_vertical_live_loads": parapet_vertical_live_loads,
@@ -509,8 +526,10 @@ def structural_model(b, load_standard="IS875"):
         "stair_point_loads": stair_point_loads, "stair_base_supports": stair_base_supports,
         "stair_support_columns": stair_support_columns,
         "stair": stair_info, "load_standard": load_standard,
-        "foundation": {"bearing_kpa": br.allowable_bearing_kpa, "depth_m": br.foundation_depth_m,
-                       "soil_weight": br.soil_unit_weight_kn_m3},
+        "foundation": {"bearing_kpa": br.allowable_bearing_kpa or 150.0, "depth_m": br.foundation_depth_m,
+                       "soil_weight": br.soil_unit_weight_kn_m3,
+                       "bearing_source": ("geotechnical input" if br.bearing_verified and br.allowable_bearing_kpa > 0
+                                          else "assumed/unverified")},
         "seis": seis, "LIVES": LIVES, "EQ": EQ, "combos": combos,
         "mass": [("SDL", 1), ("Live", lam), ("LiveStorage", lam_s), ("LiveRoof", lam_r)]
                 + ([("LiveStair", lam)] if stair_areas else [])
@@ -534,23 +553,27 @@ class ETABSAgent(Agent):
                 self._ok(M.PointObj.SetSelected(p, True), "select base joint")
             self._ok(M.Results.Setup.DeselectAllCasesAndCombosForOutput(), "clear results")
             for nm, _, strength in S["combos"]:
-                if not strength:
-                    self._ok(M.Results.Setup.SetComboSelectedForOutput(nm), "select service combination")
+                self._ok(M.Results.Setup.SetComboSelectedForOutput(nm), "select reaction combination")
+            strength_cases = {nm for nm, _, strength in S["combos"] if strength}
             r = M.Results.JointReact("", 3, 0, *([[] for _ in range(11)]))
             self._ok(r, "base reactions")
             reactions = {p: [] for p in bases}
+            ultimate = {p: [] for p in bases}
             for i in range(r[0]):
                 p = str(r[1][i])
                 if p not in reactions:
                     continue
-                values = [float(r[j][i]) for j in (8, 9, 10)]
+                values = [float(r[j][i]) for j in (6, 7, 8, 9, 10)]
                 if not all(math.isfinite(v) for v in values):
                     raise ValueError("Non-finite base reaction")
-                reactions[p].append(dict(zip(("p", "mx", "my"), values), case=str(r[3][i])))
+                case = str(r[3][i])
+                target = ultimate if case in strength_cases else reactions
+                target[p].append(dict(zip(("fx", "fy", "p", "mx", "my"), values), case=case))
             for n, (p, xy) in enumerate(sorted(bases.items(), key=lambda x: x[1]), 1):
                 rows = reactions[p]
-                trial = footing_trial(rows, column_size / 1000, S["foundation"])
-                result["footings"].append(dict(trial, tag=f"F{n}", x=xy[0], y=xy[1], reactions=rows))
+                trial = footing_trial(rows, column_size / 1000, S["foundation"], ultimate[p])
+                result["footings"].append(dict(trial, tag=f"F{n}", x=xy[0], y=xy[1], reactions=rows,
+                                               ultimate_reactions=ultimate[p]))
             if any(not f["reactions"] for f in result["footings"]):
                 result["issues"].append("Some column base reactions are unavailable.")
         except Exception as ex:
@@ -565,7 +588,7 @@ class ETABSAgent(Agent):
             for (_, story), nm in slabs.items():
                 areas[nm] = (story, "floor slab", 100 if story == "MUMTY" else round(S["slab_t"] * 1000))
             for nm, area in stairs:
-                areas[nm] = (area["story"], area["kind"], round(S["slab_t"] * 1000))
+                areas[nm] = (area["story"], area["kind"], round(S["stair_t"] * 1000))
             for nm in areas:
                 self._ok(M.AreaObj.SetSelected(nm, True), "select shell")
             r = M.Results.AreaForceShell("", 3, 0, *([[] for _ in range(23)]))
@@ -666,12 +689,15 @@ class ETABSAgent(Agent):
         The JSON records preliminary checks and outstanding engineering review.
         All ETABS areas are in m² with the model's kN, m units.
         """
-        from ..rc_checks import beam_bars, beam_links, column_bars, column_links, next_section
+        from ..rc_checks import beam_grid_line, beam_line_reinforcement, column_bars, column_links, next_section
 
         groups = {"column": {"kind": "column", "width": round(S["col"] * 1000),
                              "depth": round(S["col"] * 1000), "frames": list(columns)}}
         for name, (depth, span) in beams.items():
-            key = f"beam_{round(depth * 1000)}"
+            g = geometry[name]
+            grid_line = beam_grid_line(g["start"], g["end"])
+            key = (f"beam_{g['story']}_{grid_line[0]}_{grid_line[1]:g}"
+                   if grid_line else f"beam_{name}")
             group = groups.setdefault(key, {"kind": "beam", "width": 230, "depth": round(depth * 1000),
                                             "frames": [], "span_mm": float("inf")})
             group["frames"].append(name)
@@ -686,6 +712,7 @@ class ETABSAgent(Agent):
             max_beam_dia = 0
             for key, group in groups.items():
                 w, d = group["width"], group["depth"]
+                first_record = len(records)
                 for name in group["frames"]:
                     record = {"frame": name, "group": key, "width_mm": w, "depth_mm": d}
                     record["geometry"] = geometry[name]
@@ -710,7 +737,7 @@ class ETABSAgent(Agent):
                             minor = max(map(float, r[10]), default=0) * 1e6
                             if any(not math.isfinite(v) or v < 0 for v in (shear, minor)):
                                 raise ValueError("invalid column shear results")
-                            links = column_links(max(shear, minor), w, d)
+                            links = column_links(max(shear, minor), w, d, bars)
                             if bars and links:
                                 bars["trial_links"] = links
                             else:
@@ -734,17 +761,9 @@ class ETABSAgent(Agent):
                             top = max(map(float, r[4]), default=0) * 1e6
                             bottom = max(map(float, r[6]), default=0) * 1e6
                             torsion = max(map(float, r[10]), default=0) * 1e6
-                            # Conservatively reserve the torsion area on each face for this screen.
-                            tb = beam_bars(w, d, max(top + torsion, (bottom + torsion) / 4))
-                            bb = beam_bars(w, d, max(bottom + torsion, (top + torsion) / 2))
                             shear = max(map(float, r[8]), default=0) * 1e6
                             torsion_shear = max(map(float, r[12]), default=0) * 1e6
-                            links = (beam_links(shear + torsion_shear, min(tb["effective_depth_mm"],
-                                     bb["effective_depth_mm"]), min(tb["diameter_mm"], bb["diameter_mm"]))
-                                     if tb and bb else None)
-                            bars = {"top": tb, "bottom": bb, "trial_links": links} if tb and bb and links else None
-                            if bars:
-                                max_beam_dia = max(max_beam_dia, tb["diameter_mm"], bb["diameter_mm"])
+                            bars = None
                             record.update(top_required_mm2=top, bottom_required_mm2=bottom,
                                           torsion_required_mm2=torsion,
                                           shear_mm2_per_m=shear, torsion_transverse_mm2_per_m=torsion_shear,
@@ -755,7 +774,7 @@ class ETABSAgent(Agent):
                                 failed.add(key)
                         record.update(bars=bars, errors=[str(x) for x in errors if x],
                                       warnings=[str(x) for x in warnings if x])
-                        if not bars or record["errors"]:
+                        if (group["kind"]=="column" and not bars) or record["errors"]:
                             failed.add(key)
                     except (ValueError, TypeError, IndexError, ETABSError) as ex:
                         record["errors"] = [str(ex)]
@@ -763,6 +782,16 @@ class ETABSAgent(Agent):
                         if isinstance(ex, (TypeError, IndexError, ETABSError)):
                             results_unavailable = True
                     records.append(record)
+                if group["kind"]=="beam":
+                    line_records = records[first_record:]
+                    shared = None if key in failed else beam_line_reinforcement(w,d,line_records)
+                    if shared is None:
+                        failed.add(key)
+                    else:
+                        max_beam_dia = max(max_beam_dia, shared["top"]["diameter_mm"],
+                                           shared["bottom"]["diameter_mm"])
+                    for record in line_records:
+                        record["bars"] = shared
             # Beam bar diameter governs the column joint dimension in Annex A 4.2.1.
             if min(groups["column"]["width"], groups["column"]["depth"]) < 20 * max_beam_dia:
                 failed.add("column")
@@ -810,6 +839,7 @@ class ETABSAgent(Agent):
             self._ok(M.File.Save(path), "save resized model")
             self._ok(M.Analyze.RunAnalysis(), "reanalyse resized model")
         report = {"status": status, "design_code": S["code"], "reference": "NBC 105:2025 Annex A 4.1, 4.2",
+                  "beam_grid_line_rule": True,
                   "limitations": ["Preliminary reinforcement screening only. Verify shear capacity design, confinement, "
                                   "joint shear, strong column weak beam, anchorage, drift, deflection and foundations.",
                                   "Suggested bars are not assigned as final reinforcement. Resized ETABS sections "
@@ -969,7 +999,7 @@ class ETABSAgent(Agent):
         slab = f"S{round(S['slab_t'] * 1000)}"
         ok(M.PropArea.SetSlab(slab, SLAB, SHELL_THIN, "M20", S["slab_t"]), "slab property")
         ok(M.PropArea.SetSlab("S100", SLAB, SHELL_THIN, "M20", 0.1), "mumty slab property")
-        ok(M.PropArea.SetSlab("StairWaist", SLAB, SHELL_THIN, "M20", S["slab_t"]), "stair waist slab property")
+        ok(M.PropArea.SetSlab("StairWaist", SLAB, SHELL_THIN, "M20", S["stair_t"]), "stair waist slab property")
         if M.Diaphragm.SetDiaphragm("D1", False) != 0:           # the template model may already have D1
             ok(M.Diaphragm.SetDiaphragm("D2", False), "rigid diaphragm")
             diaph = "D2" if "D1" not in list(M.Diaphragm.GetNameList(0, [])[1]) else "D1"
@@ -1015,11 +1045,12 @@ class ETABSAgent(Agent):
                                 base_fixed.add(p)
                                 column_bases[p] = (x_, y_)
             for s in segs:
+                depth = (S["mumty_beam_depths"] if story == "MUMTY" else S["floor_beam_depths"])[s]
                 nm, r = M.FrameObj.AddByCoord(X(s[0]), Y(s[0]), z1, X(s[1]), Y(s[1]), z1, "",
-                                              S["bsec"](beam_depth(S["span_of"](s))), f"B{s[0][0]}{s[0][1]}{s[1][0]}{s[1][1]}_{story}")
+                                              S["bsec"](depth), f"B{s[0][0]}{s[0][1]}{s[1][0]}{s[1][1]}_{story}")
                 ok(r, f"beam {s} {story}")
                 beam_name[(s, story)] = nm
-                beam_frames[nm] = (beam_depth(S["span_of"](s)), S["span_of"](s))
+                beam_frames[nm] = (depth, S["span_of"](s))
                 frame_geometry[nm] = {"kind": "beam", "story": story,
                                       "start": [X(s[0]), Y(s[0]), z1], "end": [X(s[1]), Y(s[1]), z1]}
                 nbeam += 1

@@ -71,6 +71,8 @@ class Brief:
     allowable_bearing_kpa: float = 0.0
     foundation_depth_m: float = 1.5
     soil_unit_weight_kn_m3: float = 18.0
+    bearing_verified: bool = False
+    stair_waist_mm: int = 200
 
 
 @dataclass

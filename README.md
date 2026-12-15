@@ -24,7 +24,7 @@ Read the **[User Guide (PDF)](docs/User_Guide_Nepali_House_Drawing_System.pdf)**
 3. Double-click **`start_dashboard.bat`**. The dashboard opens in your browser at http://localhost:8501.
 4. **1. Land:** choose rectangle or irregular plot, m or ft, roads and neighbours. For irregular land, type the corner points; the map preview updates as you type.
 5. **2. House:** choose use, style, floors, bedrooms, Vastu, kitchen, ceiling, finish and budget (lakh).
-6. **3. Layout:** press **Design my house** to generate the plan. Continue to Structural analysis to run ETABS, then review Reinforcement and Revision and drawings.
+6. **3. Layout:** press **Design my house** to generate the plan. Continue through **Structural analysis**, **Reinforcement**, **Foundation design** and **Revision and drawings**.
 
 To get new versions, double-click **`pull_new_updates.bat`** in your Git checkout. It downloads updates from the configured remote and stops if local changes prevent a safe update. Run `install.bat` afterward if dependencies changed.
 
@@ -157,7 +157,8 @@ Each run writes its files under `out/<owner>/`. When the owner is blank, the pro
 - `<name>.dxf` contains the drawing.
 - `<name>_plans.png` and `<name>_elevations.png` contain snapshots.
 - `<name>_report.md` contains the design report.
-- `<name>_RC_calculations.tex` and `<name>_RC_calculations.pdf` contain the concrete calculations and labeled section figures. The DXF includes framing plans, section schedules and schematic reinforcement elevations below the architectural sheets.
+- `<name>_RC_calculations.tex` and `<name>_RC_calculations.pdf` contain the concrete calculations, labelled section figures and trial beam link schedules.
+- `<name>_foundation_staircase.dxf` contains the foundation and staircase sheets. These sheets also appear in the main DXF.
 - The input file is saved in the folder alongside the drawing.
 - `<name>.EDB` is saved there when ETABS is available. The RC checks report is saved there when design screening is enabled.
 - `<name>.png` is an additional full preview with `--png`.
@@ -262,11 +263,17 @@ Copy a rule file, edit it, and set `municipality:` in the brief.
 
 ## Structural dashboard workflow
 
-The dashboard guides you through Land, House, Layout, Structural analysis, Reinforcement, and Revision and drawings.
+The dashboard guides you through Land, House, Layout, Structural analysis, Reinforcement, Foundation design,
+and Revision and drawings.
 Generate the layout first, then run the ETABS analysis and sizing. ETABS 21 and its licensed API are required for
 analysis results. The reinforcement stage shows beam and column sizing iterations, preliminary floor and stair
-flexure screens, and isolated footing bearing screens. Enter the **gross allowable bearing pressure** from the
-geotechnical report in House details. Leaving it at zero keeps footing sizes pending.
+flexure screens, and isolated footing trials. The foundation stage accepts gross allowable bearing, founding depth
+and backfill unit weight. The illustrative defaults are 150 kPa, 1.5 m and 18 kN/m³. Replace them with site
+geotechnical values and confirm their source. Unverified values remain marked as assumed.
+
+Footing trials screen full-contact bearing, flexure, one-way shear and punching using ETABS reactions. Missing or
+failed checks remain pending. Settlement, sliding, moment transfer, anchorage, ties and boundary solutions require
+professional design review. Stair reinforcement is shown only when the flexure screen finds a trial arrangement.
 
 The analysis reports story drift against NBC 105:2025 ULS and SLS limits, modal periods and cumulative X/Y mass
 participation. The model uses equivalent-static seismic loads. Modal participation is diagnostic and a full response
@@ -277,6 +284,31 @@ existing grid. Review room and stair clearances after resizing. Grid relocation 
 The owner’s output folder contains the DXF, plan and elevation PNG snapshots, ETABS model, calculation PDF, editable
 LaTeX and JSON results. All reinforcement and footing outputs are preliminary. Foundation ties, settlement, shear,
 ductile detailing, joint capacity, serviceability and local approval require a qualified structural engineer.
+
+### Structural drawing sheets
+
+Open the main DXF and look below the architectural drawings for the numbered structural sheets. Follow the
+same beam mark between the framing plan, reinforcement plan, longitudinal detail and section.
+
+| Sheet prefix | Contents |
+|---|---|
+| `S` | Framing plan for each storey, with grid references and beam and column marks |
+| `BR` | Separate top- and bottom-bar plans for each storey, with individual bars and a beam schedule |
+| `BL` | Longitudinal beam details with stirrups along the span and a matching cross-section beside each detail |
+| `GE` | Full-height beam and column reinforcement elevations along the X and Y grid lines, with clear spans and stirrup zones |
+| `BS` and `CS` | Boxed beam and column sections with bar quantities, diameters, and rounded stirrup and hoop outlines |
+| `F` and `ST` | Gridded footing plan, footing sections and schedule, plus staircase reinforcement plans and sections |
+| `A-01` | Developed building section with the staircase, landings, stair-head roof and terrace exit |
+
+Beams running in the same direction along a grid line on one storey share a section and a reinforcement
+schedule. The trial uses the governing top, bottom and transverse steel demands across the beams in that
+group. X and Y grid lines and different storeys are screened independently.
+
+Beam stirrups are closer where the end-zone and demand checks require it. The middle spacing can increase
+when the spacing and demand screens permit it. The current screen checks a whole-grid-line demand envelope
+and retains the end spacing when the saved results include transverse torsion demand. Pasal Ghar's trial
+therefore shows 75 mm centres throughout. Station-specific bar cutoffs and anchorage require detailed design.
+See the [beam drafting rules](docs/beam_drafting_rules.md) and [beam and column detailing notes](docs/rc_section_detailing.md).
 
 ## Limits and roadmap
 

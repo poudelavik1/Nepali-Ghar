@@ -104,6 +104,9 @@ def _check_lengths(d):
         value = _number(d.get(key, default))
         if value is None or value < 0 or (key != "allowable_bearing_kpa" and value == 0):
             probs.append(f"{key} must be a valid positive value (bearing capacity may be 0 if unknown).")
+    stair_waist = _number(d.get("stair_waist_mm", 200))
+    if stair_waist is None or not 100 <= stair_waist <= 500:
+        probs.append("Stair waist thickness must be between 100 and 500 mm.")
     z = _number(d.get("seismic_zone"))
     if d.get("seismic_zone") not in (None, "", 0) and (z is None or not 0.1 <= z <= 0.6):
         probs.append("seismic_zone (NBC 105 zone factor Z) must be between 0.1 and 0.6 - see Table 4-5.")
@@ -387,6 +390,8 @@ class Orchestrator:
         dr = DraftingAgent()
         doc = dr.run(b, str(path))
         ElevationAgent().run(b, doc.modelspace(), origin_y=-30.0)
+        from .house_section import draw_house_section
+        draw_house_section(b, doc)
         self._check_no_nan(doc)
         doc.saveas(str(path))
         from .rc_package import write_package
@@ -421,8 +426,11 @@ class Orchestrator:
             revision["note"] = ("Column footprints updated on the existing grid. Review room, door and stair "
                                 "clearances and rerun analysis if grid positions change.")
             report["layout_revision"] = revision
+            from .rc_package import check_footing_locations
+            check_footing_locations(b, report)
             report_path.write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
             summary["layout_revision"] = revision
+            summary["surface_foundation_checks"] = report.get("surface_foundation_checks", {})
             b.rc_package = write_package(b, dxf, report)
             summary["rc_package"] = b.rc_package
         return summary

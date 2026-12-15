@@ -243,6 +243,16 @@ class DraftingAgent(Agent):
         # floor title + north arrow
         self.T(msp, b.floor_name(f) + " PLAN", W / 2 + dx, -2.2 if not any(rd.side == "bottom" for rd in br.roads)
                else -max(rd.width for rd in br.roads if rd.side == "bottom") - 1.2, 0.45)
+        # State the measured room footprint alongside each plan title.
+        from shapely.geometry import box as room_box
+        from shapely.ops import unary_union
+        enclosed = [room_box(*r.rect) for r in rooms if r.type not in
+                    ("open_terrace", "balcony", "verandah", "double_height", "light_well", "parking")]
+        area = unary_union(enclosed).area if enclosed else 0
+        title_y = -2.2 if not any(rd.side == "bottom" for rd in br.roads) else -max(
+            rd.width for rd in br.roads if rd.side == "bottom") - 1.2
+        self.T(msp, f"Enclosed room footprint (centreline): {area:.1f} m2 / {area*10.7639:.1f} sq ft",
+               W/2+dx, title_y-0.55, 0.22)
         self._grid_chains(msp, b, dx)
         if f == 0:
             self._north(msp, W + 2.5 + dx - 1.0, D + 2.0, b.brief.north_deg)
@@ -363,6 +373,7 @@ class DraftingAgent(Agent):
         cw, cd = cx1 - cx0, cy1 - cy0
         mx, my = (x0 + x1) / 2 + dx, (y0 + y1) / 2
         F = "FURNITURE"
+        furniture_boxes = []
         rect = lambda a, b_, c, d, layer=F: msp.add_lwpolyline(
             [(a + dx, b_), (c + dx, b_), (c + dx, d), (a + dx, d)], close=True, dxfattribs={"layer": layer})
 
@@ -374,6 +385,8 @@ class DraftingAgent(Agent):
             self._bed(b, msp, r, dx, (cx0, cy0, cx1, cy1))
         elif r.type == "toilet":
             self._toilet(b, msp, r, dx, (cx0, cy0, cx1, cy1))
+        elif r.type in ("living", "family", "flat_living", "dining"):
+            furniture_boxes = self._seating(b, msp, r, dx, (cx0, cy0, cx1, cy1))
         elif r.type == "shop":
             pass
         elif r.type == "double_height":
@@ -414,6 +427,17 @@ class DraftingAgent(Agent):
             name = "LIVING (DOUBLE HEIGHT)"
         sz = f"{ft_in(x1 - x0)} x {ft_in(y1 - y0)}"
         ty = my - 0.35 if r.type in ("master_bed", "bed", "guest_bed") else my
+        if furniture_boxes:
+            # Keep the room label clear of the furniture footprint.
+            candidates=[(mx,my),(mx,cy1-0.4),(mx,cy0+0.4),(mx,cy1-0.7),
+                        (cx0+dx+0.6,my),(cx1+dx-0.6,my)]
+            half=max(0.5,len(NICE.get(r.type,r.type))*0.055)
+            for lx,ly in candidates:
+                label_box=(lx-dx-half,ly-0.25,lx-dx+half,ly+0.4)
+                if (label_box[0]>=cx0 and label_box[2]<=cx1 and label_box[1]>=cy0
+                    and label_box[3]<=cy1 and self._free(label_box,furniture_boxes)):
+                    mx,ty=lx,ly
+                    break
         if r.type == "stair":
             from .access import stair_geometry
             mh = stair_geometry(b, r)["mid_half"]
@@ -650,6 +674,49 @@ class DraftingAgent(Agent):
                         msp.add_circle(((box[0] + box[2]) / 2 + dx, (box[1] + box[3]) / 2), 0.18,
                                        dxfattribs={"layer": "FURNITURE"})
                     break
+
+    def _seating(self, b, msp, r, dx, clear):
+        """Place schematic furniture only where its access zone fits."""
+        x0,y0,x1,y1=clear
+        blocked=self._swings(b,r)
+        def fits(box):
+            return (box[0]>=x0 and box[1]>=y0 and box[2]<=x1 and box[3]<=y1
+                    and self._free(box,blocked))
+        if r.type=="dining":
+            for vertical in ((y1-y0)>=(x1-x0), (y1-y0)<(x1-x0)):
+                mx,my=(x0+x1)/2,(y0+y1)/2
+                def box(u,v,w,h):
+                    if vertical:
+                        return (mx+v-h/2,my+u-w/2,mx+v+h/2,my+u+w/2)
+                    return (mx+u-w/2,my+v-h/2,mx+u+w/2,my+v+h/2)
+                if not fits(box(0,0,2.4,2.5)):
+                    continue
+                table=box(0,0,1.4,.85)
+                chairs=[box(u,v,.42,.42) for u in (-.4,.4) for v in (-.68,.68)]
+                for q in [table]+chairs:
+                    self._rect(msp,q,dx)
+                return [table]+chairs
+            return []
+        # Local coordinates run along the wall and inward into the room.
+        options=[(x1-x0,lambda u,v:(x0+u,y0+v)),
+                 (x1-x0,lambda u,v:(x0+u,y1-v)),
+                 (y1-y0,lambda u,v:(x0+v,y0+u)),
+                 (y1-y0,lambda u,v:(x1-v,y0+u))]
+        for length,point in sorted(options,key=lambda v:v[0],reverse=True):
+            if length<2.3:
+                continue
+            def box(a,c,v0,v1):
+                p,q=point(a,v0),point(c,v1)
+                return (min(p[0],q[0]),min(p[1],q[1]),max(p[0],q[0]),max(p[1],q[1]))
+            u=length/2
+            if not fits(box(u-1,u+1,0,2.8)):
+                continue
+            sofa=box(u-1,u+1,0,.85)
+            table=box(u-.45,u+.45,1.3,1.8)
+            for q in (sofa,table,box(u-.85,u+.85,.18,.72)):
+                self._rect(msp,q,dx)
+            return [sofa,table]
+        return []
 
     def _bed(self, b, msp, r, dx, clear):
         """bed head against a wall, with its footprint + 0.6 m access clear of door swings"""
