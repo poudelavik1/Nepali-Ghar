@@ -2,6 +2,7 @@
 import math
 from collections import defaultdict
 
+from .joint_drawing import same_column_bars, through_bar_faces
 from .rc_checks import beam_grid_line, beam_stirrup_schedule
 
 
@@ -108,8 +109,7 @@ def draw_grid_elevations(origin_x, beam_details, stories, grid_x, grid_y, schedu
             if r.get("bars"):
                 link=r["bars"]["trial_links"]
                 def continuation(level):
-                    return any(other is not r and other.get("bars")==r["bars"]
-                               and other["width_mm"]==r["width_mm"] and other["depth_mm"]==r["depth_mm"]
+                    return any(other is not r and same_column_bars(r,other)
                                for other in column_ends[(round(at,4),round(level,4))])
                 bottom_gap=0 if continuation(z0) else .06
                 top_gap=0 if continuation(z1) else .06
@@ -162,9 +162,7 @@ def draw_grid_elevations(origin_x, beam_details, stories, grid_x, grid_y, schedu
                               if k["location"].endswith(f" end {end}") and k["target"]=="Ldh"}
                     neighbours=[other for other,other_end in beam_ends[key]
                                 if other is not r and (other_end-at)*(op[axis]-at)<0]
-                    matches = {face for face in ("top","bottom") if any(
-                        other["depth_mm"]==r["depth_mm"] and (other.get("bars") or {}).get(face)==bars[face]
-                        for other in neighbours)}
+                    matches = set().union(*(through_bar_faces(r,other) for other in neighbours))
                     for face,bar_y in (("bottom",yy-depth*.8),("top",yy-depth*.2)):
                         if face in matches:
                             line((face_x,bar_y),(xp(at),bar_y),"RC_BARS")

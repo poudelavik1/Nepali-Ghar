@@ -197,9 +197,10 @@ def draw_sheets(doc, b, report):
 
     records = report["iterations"][-1]["members"]
     from .development_length import check_label, development_length
-    from .frame_elevation import beam_schedules, draw_grid_elevations, stirrup_positions
+    from .frame_elevation import beam_schedules, draw_exterior_hook, draw_grid_elevations, stirrup_positions
     from .joint_drawing import (beam_slab_outline, beam_slab_sides, column_joint_outline,
-                                draw_slab_column_joints, modeled_slab_cells)
+                                draw_slab_column_joints, modeled_slab_cells, opposite_beam,
+                                same_column_bars, through_bar_faces)
     schedules = beam_schedules(records)
     tags, cards, stories = {}, {}, {}
     counts = {"beam": 0, "column": 0}
@@ -354,9 +355,10 @@ def draw_sheets(doc, b, report):
         text(f"Model level {a[2]:+.3f} m | Member {r['frame']}",x+.3,y+4.25,.19)
         left,right,z=x+1.5,x+13.2,y+2.35
         bearing = {}
+        joints = {}
         faces = [left,right]
-        for end,(point,at) in enumerate(((a,left),(c,right))):
-            columns=[row for row,_ in items if row["geometry"]["kind"]=="column"
+        for end,(point,other,at) in enumerate(((a,c,left),(c,a,right))):
+            columns=[row for row in records if row["geometry"]["kind"]=="column"
                      and math.dist(row["geometry"]["start"][:2],point[:2])<1e-4
                      and min(row["geometry"]["start"][2],row["geometry"]["end"][2])-1e-4<=point[2]
                      <=max(row["geometry"]["start"][2],row["geometry"]["end"][2])+1e-4]
@@ -368,12 +370,35 @@ def draw_sheets(doc, b, report):
             if columns:
                 column=columns[0]
                 col_left,col_right=at-.23,at+.23
+                into=-1 if end==0 else 1
+                adjoining=opposite_beam(r,point,other,(row for row,_ in items if row["geometry"]["kind"]=="beam"))
+                stub=at+into*.85 if adjoining and adjoining["depth_mm"]==r["depth_mm"] else None
                 faces[end]=col_right if end==0 else col_left
                 column_joint_outline(line,col_left,col_right,z-.31,z+1.30,z,z+.86,
-                                     left_arm=col_left if end==1 else None,
-                                     right_arm=col_right if end==0 else None)
+                                     left_arm=col_left if end==1 else stub,
+                                     right_arm=col_right if end==0 else stub)
+                if stub is not None:
+                    line((stub,z),(stub,z+.31))
+                    line((stub,z+.31),(stub-.08,z+.43))
+                    line((stub-.08,z+.43),(stub+.08,z+.55))
+                    line((stub+.08,z+.55),(stub,z+.64))
+                    line((stub,z+.64),(stub,z+.86))
+                lower=next((row for row in columns if min(row["geometry"][k][2] for k in ("start","end"))<point[2]-1e-4),None)
+                upper=next((row for row in columns if max(row["geometry"][k][2] for k in ("start","end"))>point[2]+1e-4),None)
+                column_matches=same_column_bars(lower,upper)
+                if lower and upper and not column_matches:
+                    text(f"{grid} column transition pending",at,z+1.55,.14,True)
+                for bar_x in (col_left+.08,col_right-.08):
+                    if column_matches:
+                        line((bar_x,z-.33),(bar_x,z+1.32),"RC_BARS")
+                    else:
+                        if lower and lower.get("bars"):
+                            line((bar_x,z-.33),(bar_x,z-.04),"RC_BARS")
+                        if upper and upper.get("bars"):
+                            line((bar_x,z+.90),(bar_x,z+1.32),"RC_BARS")
                 bearing[end]=(abs(c[0]-a[0])*column["width_mm"]
                               +abs(c[1]-a[1])*column["depth_mm"])/(2000*span)
+                joints[end]=(into,stub,adjoining)
         for level in (z,z+.86):
             line((faces[0],level),(faces[1],level),"RC_FRAME")
         for end in (0,1):
@@ -392,8 +417,20 @@ def draw_sheets(doc, b, report):
         text("A-A | section at right",mid,z+1.24,.19,True)
         bars=r.get("bars")
         if bars:
-            for offset in (.16,.70):
-                line((faces[0],z+offset),(faces[1],z+offset),"RC_BARS")
+            continuations={end:through_bar_faces(r, joint[2]) for end,joint in joints.items()}
+            for face,offset in (("bottom",.16),("top",.70)):
+                bar_y=z+offset
+                ends=faces.copy()
+                for end,(into,stub,_) in joints.items():
+                    if face in continuations[end]:
+                        ends[end]=stub+into*.06
+                        continue
+                    hook=next((row for row in r.get("anchorage",[])
+                               if row["location"]==f"{face} end {end+1}" and row["target"]=="Ldh"),None)
+                    if hook:
+                        draw_exterior_hook(line,faces[end],bar_y,into,-1 if face=="top" else 1,
+                                           .86,.46/(2*bearing[end]),hook)
+                line((ends[0],bar_y),(ends[1],bar_y),"RC_BARS")
             notes=[]
             for face in ("top","bottom"):
                 row=bars[face]
@@ -414,6 +451,13 @@ def draw_sheets(doc, b, report):
                 if exterior:
                     worst=max(exterior,key=lambda c:c["required_mm"]-c["available_mm"])
                     message=f"End {end} Ldh {check_label(worst)}"
+                elif continuations.get(index)=={"top","bottom"}:
+                    message=f"End {end} top/bottom through (trial)"
+                elif continuations.get(index):
+                    face=next(iter(continuations[index]))
+                    message=f"End {end} {face} through | other pending"
+                elif index in joints and joints[index][2]:
+                    message=f"End {end} bar transition pending"
                 else:
                     message=f"End {end} anchorage detail pending"
                 text(message,x+14.65,y+.65-index*.28,.125)
@@ -427,7 +471,7 @@ def draw_sheets(doc, b, report):
         else:
             text("Reinforcement pending",x+.3,y+1.03,.18)
             text("Steel pending",x+14.75,y+1.04,.17)
-        text("See grid elevations for stirrup zones. Verify bar cutoffs and anchorage.",
+        text("Joint bars schematic. Verify transitions, splices and anchorage before detailing.",
              x+.3,y+.3,.16)
     draw_grid_elevations(detail_x+62,beam_details,stories,grid_x,grid_y,schedules,
                          box,line,text,title)

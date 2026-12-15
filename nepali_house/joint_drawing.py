@@ -1,4 +1,41 @@
 """Continuous concrete outlines and break marks for structural joint details."""
+import math
+
+
+def opposite_beam(beam, point, other_end, candidates):
+    """Find the single collinear span continuing through this end at the same level."""
+    dx, dy = other_end[0]-point[0], other_end[1]-point[1]
+    matches = []
+    for candidate in candidates:
+        if candidate is beam:
+            continue
+        g = candidate["geometry"]
+        for start, end in ((g["start"], g["end"]), (g["end"], g["start"])):
+            if math.dist(start, point) > 1e-4:
+                continue
+            ux, uy = end[0]-point[0], end[1]-point[1]
+            if (abs(end[2]-point[2]) <= 1e-4 and dx*ux+dy*uy < 0
+                    and abs(dx*uy-dy*ux) < 1e-5):
+                matches.append(candidate)
+    return matches[0] if len(matches) == 1 else None
+
+
+def through_bar_faces(beam, other):
+    if not other or other["depth_mm"] != beam["depth_mm"]:
+        return set()
+    bars, opposite = beam.get("bars"), other.get("bars")
+    if not bars or not opposite:
+        return set()
+    return {face for face in ("top", "bottom") if bars[face] == opposite[face]}
+
+
+def same_column_bars(lower, upper):
+    if not lower or not upper or not lower.get("bars") or not upper.get("bars"):
+        return False
+    if any(lower[key] != upper[key] for key in ("width_mm", "depth_mm")):
+        return False
+    return ({key: val for key, val in lower["bars"].items() if key != "trial_links"}
+            == {key: val for key, val in upper["bars"].items() if key != "trial_links"})
 
 
 def column_joint_outline(line, left, right, bottom, top, member_bottom, member_top,
