@@ -39,23 +39,166 @@ def consolidate_columns(report):
 
 
 def check_footing_locations(b, report):
-    from shapely.geometry import Polygon, box
-    footings = report.get("surface_foundation_checks", {}).get("footings", [])
+    """Screen centered trial pads and identify foundation arrangements to design."""
+    from shapely.geometry import LineString, Point, Polygon, box
+    from shapely.ops import nearest_points
+    from .structural_screening import combined_footing_screen
+
+    data = report.get("surface_foundation_checks")
+    if not data:
+        return
     plot = Polygon(b.plot_poly) if b.plot_poly else box(0, 0, b.brief.plot_width, b.brief.plot_depth)
     ox, oy = b.grid.xs[0], b.grid.ys[0]
-    footprints = []
-    for f in footings:
+    gap_limit = boundary_limit = 0.30  # Preliminary layout screens, in metres.
+    tolerance = 1e-6
+    footprints, centers, pads, boundary, close_pairs = {}, {}, {}, {}, []
+    arrangements, edge_alternatives = [], []
+    data["foundation_layout"] = {"pad_gap_screen_m": gap_limit, "boundary_screen_m": boundary_limit,
+                                 "arrangements": arrangements, "edge_alternatives": edge_alternatives}
+    for f in data.get("footings", []):
+        f["location_notes"] = []
+        f["foundation_arrangement"] = "Sizing pending"
         if not f.get("size_m"):
             continue
         x, y, h = ox + f["x"], oy + f["y"], f["size_m"] / 2
         shape = box(x-h, y-h, x+h, y+h)
-        f["location_notes"] = [] if plot.covers(shape) else ["Outside property boundary"]
-        footprints.append((f, shape))
-    for i, (a, pa) in enumerate(footprints):
-        for c, pc in footprints[i+1:]:
-            if pa.intersection(pc).area > 1e-6:
-                a["location_notes"].append("Overlaps " + c["tag"])
-                c["location_notes"].append("Overlaps " + a["tag"])
+        tag = f["tag"]
+        pads[tag], footprints[tag], centers[tag] = f, shape, (x, y)
+        f["foundation_arrangement"] = "Isolated trial"
+        clearance = shape.distance(plot.boundary)
+        if not plot.covers(shape):
+            f["location_notes"].append("Outside property boundary")
+            boundary[tag] = "centered trial pad crosses the property line"
+        elif clearance + tolerance < boundary_limit:
+            f["location_notes"].append(f"{clearance:.3f} m clear to property line")
+            boundary[tag] = f"centered trial pad has {clearance:.3f} m clear to the property line"
+
+    def add_arrangement(mark, kind, tags, links, reason):
+        arrangements.append({"mark": mark, "type": kind, "pads": tags, "links": links, "reason": reason})
+        for tag in tags:
+            pads[tag]["foundation_arrangement"] = mark
+
+    def rectangular_trial(tags):
+        xmin = min(footprints[tag].bounds[0] for tag in tags)
+        ymin = min(footprints[tag].bounds[1] for tag in tags)
+        xmax = max(footprints[tag].bounds[2] for tag in tags)
+        ymax = max(footprints[tag].bounds[3] for tag in tags)
+        rectangle = box(xmin, ymin, xmax, ymax)
+        local_bounds = [xmin-ox, ymin-oy, xmax-ox, ymax-oy]
+        conflicts = [tag for tag, footprint in footprints.items()
+                     if tag not in tags and rectangle.intersection(footprint).area > tolerance]
+        return rectangle, {"rectangle_m": local_bounds, "footprint_conflicts": conflicts,
+                           "crosses_property_line": not plot.covers(rectangle),
+                           "design": combined_footing_screen([pads[p] for p in tags], local_bounds,
+                                                             data.get("foundation_inputs", {}))}
+
+    neighbors = {tag: set() for tag in pads}
+    trials = list(footprints.items())
+    for i, (a, shape) in enumerate(trials):
+        for c, other in trials[i+1:]:
+            gap = shape.distance(other)
+            if gap + tolerance >= gap_limit:
+                continue
+            overlap = shape.intersection(other).area > tolerance
+            for first, second in ((a, c), (c, a)):
+                note = f"Overlaps {second}" if overlap else f"{gap:.3f} m clear to {second}"
+                pads[first]["location_notes"].append(note)
+            neighbors[a].add(c)
+            neighbors[c].add(a)
+            close_pairs.append((a, c, gap, overlap))
+
+    assigned = set()
+    combined_rectangles = []
+    combined_count = 0
+    for tag in pads:
+        if tag in assigned or not neighbors[tag]:
+            continue
+        component = set()
+        pending = [tag]
+        while pending:
+            member = pending.pop()
+            if member not in component:
+                component.add(member)
+                pending.extend(neighbors[member] - component)
+        tags = [p for p in pads if p in component]
+        pairs = [(a, c, gap, overlap) for a, c, gap, overlap in close_pairs if a in component]
+        reason = [f"{a}/{c} overlap" if overlap else f"{a}/{c} have {gap:.3f} m clear"
+                  for a, c, gap, overlap in pairs]
+        reason.extend(f"{p}: {boundary[p]}" for p in tags if p in boundary)
+        kind = "Boundary-constrained combined footing" if component & boundary.keys() else "Combined footing"
+        combined_count += 1
+        add_arrangement(f"CF-{combined_count:02d}", kind, tags, [(a, c) for a, c, _, _ in pairs], ". ".join(reason))
+        rectangle, trial = rectangular_trial(tags)
+        combined_rectangles.append(rectangle)
+        arrangements[-1].update(trial)
+        assigned.update(component)
+
+    strap_count = 0
+    interior = set(pads) - assigned - boundary.keys()
+    unresolved_rows = {}
+    for tag, reason in boundary.items():
+        if tag in assigned:
+            continue
+        x, y = centers[tag]
+        candidates = []
+        center = Point(x, y)
+        edge, _ = nearest_points(plot.boundary, center)
+        inward_x, inward_y = x-edge.x, y-edge.y
+        if center.distance(edge) <= tolerance:
+            inset = plot.buffer(-0.01)
+            if not inset.is_empty:
+                inner, _ = nearest_points(inset, center)
+                inward_x, inward_y = inner.x-x, inner.y-y
+        inward_length = math.hypot(inward_x, inward_y)
+        for other in interior:
+            u, v = centers[other]
+            if min(abs(x-u), abs(y-v)) > tolerance:
+                continue
+            link = LineString([centers[tag], centers[other]])
+            if not plot.covers(center) or min(link.length, inward_length) <= tolerance:
+                continue
+            # The strap needs an inward lever arm to counter the edge pad eccentricity.
+            inward = (u-x)*inward_x + (v-y)*inward_y
+            if inward < inward_length*link.length/math.sqrt(2) - tolerance:
+                continue
+            if (plot.covers(link) and all(not link.intersects(rectangle) for rectangle in combined_rectangles)
+                    and all(not link.intersects(shape) for p, shape in footprints.items() if p not in (tag, other))):
+                candidates.append((link.length, other))
+        strap_count += 1
+        mark = f"SF-{strap_count:02d}"
+        if candidates:
+            _, other = min(candidates)
+            add_arrangement(mark, "Strap footing", [tag, other], [(tag, other)], f"{tag}: {reason}")
+            interior.remove(other)
+        else:
+            add_arrangement(mark, "Strap footing review", [tag], [],
+                            f"{tag}: {reason}. No clear grid-aligned interior support")
+            arrangements[-1]["isolated_review"] = plot.covers(footprints[tag])
+            if inward_length > tolerance:
+                axis = 0 if abs(inward_x) >= abs(inward_y) else 1
+                coordinate = centers[tag][axis]
+                direction = 1 if (inward_x, inward_y)[axis] > 0 else -1
+                unresolved_rows.setdefault((axis, round(coordinate, 6), direction), set()).add(tag)
+
+    # A row alternative may include an adjacent available pad if that improves bearing.
+    # Keep these trials separate from the selected layout until an engineer reviews them.
+    for (axis, coordinate, _), unresolved in unresolved_rows.items():
+        if len(unresolved) < 2:
+            continue
+        row = sorted((tag for tag in pads if abs(centers[tag][axis]-coordinate) <= tolerance),
+                     key=lambda tag: centers[tag][1-axis])
+        eligible = unresolved | interior
+        for i in range(len(row)-1):
+            for j in range(i+2, len(row)+1):
+                tags = row[i:j]
+                if not eligible.issuperset(tags) or len(unresolved.intersection(tags)) < 2:
+                    continue
+                rectangle, trial = rectangular_trial(tags)
+                if (trial["crosses_property_line"] or trial["footprint_conflicts"]
+                        or any(rectangle.intersects(other) for other in combined_rectangles)):
+                    continue
+                edge_alternatives.append({"mark": f"ALT-{len(edge_alternatives)+1:02d}", "pads": tags,
+                                          "edge_clearance_m": rectangle.distance(plot.boundary), **trial})
 
 
 def preliminary_report(b):
@@ -95,7 +238,18 @@ def section_tex(r):
     kind, w, d, bars = r["geometry"]["kind"], r["width_mm"], r["depth_mm"], r.get("bars")
     scale = 4.0 / max(w, d)
     W, H = w*scale, d*scale
-    out = [r"\begin{tikzpicture}[x=1cm,y=1cm]", f"\\draw[thick] (0,0) rectangle ({W:.3f},{H:.3f});"]
+    out = [r"\begin{tikzpicture}[x=1cm,y=1cm]"]
+    slab = r.get("slab_section")
+    if kind=="beam" and slab and any(slab[1]):
+        from .joint_drawing import beam_slab_outline
+
+        def section_edge(a,b):
+            out.append(f"\\draw[thick] ({a[0]:.3f},{a[1]:.3f}) -- ({b[0]:.3f},{b[1]:.3f});")
+
+        beam_slab_outline(section_edge,0,0,W,H,slab[0]*scale,slab[1])
+        out.append(f"\\node[below] at ({W/2:.3f},-0.28) {{Slab {slab[0]} mm}};")
+    else:
+        out.append(f"\\draw[thick] (0,0) rectangle ({W:.3f},{H:.3f});")
     if bars:
         diameter = bars["trial_links"]["diameter_mm"]
         c = (40+diameter/2)*scale
@@ -228,6 +382,30 @@ def calculation_tex(b, report):
                          f"& {s['end_spacing_mm']} & {s['middle_spacing_mm']} " + r"\\")
         lines += [r"\bottomrule\end{longtable}",
                   r"End-zone lengths are measured from the support faces. If end zones overlap, keep the end spacing throughout."]
+    checks=report.get("development_length",[])
+    if checks:
+        lines += [r"\section*{Bar development and anchorage}",
+                  r"Trial materials are M20 concrete and unbundled Fe500 deformed bars. "
+                  r"IS 456:2000 clauses 26.2.1 and 34.2.4.3 give $L_d=\phi(0.87 f_y)/(4\tau_{bd})$. "
+                  r"The bond stress is 1.92 MPa in tension and 2.40 MPa in compression. "
+                  r"For exterior beam joints, NBC 105:2025 Annex A 4.4.2 gives "
+                  r"$l_{dh}=f_y\phi/(4.85\sqrt{f_{ck}})$ with a $12\phi$ end hook inside the confined core. "
+                  r"The joint screen compares the horizontal target to column depth along the beam minus 40 mm cover.",
+                  r"Column-base depth is footing thickness less bottom cover. Footing bottom-bar length "
+                  r"is measured from the column face to the bar end in each direction, using the centred trial geometry. "
+                  r"Geometry fits means that the indicated dimension fits the target. "
+                  r"Confirm bend fit, hook orientation, actual bar routing, continuation, splices and congestion.",
+                  r"\small\begin{longtable}{p{3.75cm}p{3.1cm}lrrrl}",
+                  r"\toprule Member & Location & Target & Dia. & Req. & Avail. & Result \\",
+                  r" & & & mm & mm & mm & \\ \midrule \endhead"]
+        for c in checks:
+            req=str(c["required_mm"]) + (f"+{c['hook_mm']}$^*$" if c["hook_mm"] else "")
+            available=c["available_mm"] if c["available_mm"] is not None else "--"
+            lines.append(f"{tex_text(c['member'])} & {tex_text(c['location'])} & "
+                         f"{tex_text(c['target'])} & {c['diameter_mm']} & {req} & {available} & "
+                         f"{tex_text(c['status'])} " + r"\\")
+        lines += [r"\bottomrule\end{longtable}\normalsize",
+                  r"$^*$ The second number is the required hook tail. The available dimension is horizontal."]
     from .screening_report import screening_tex
     lines.extend(screening_tex(report, tex_text))
     lines.append(r"\section*{Review notes} The bar positions are schematic. Verify concrete cover for exposure, bar spacing, "
@@ -324,6 +502,17 @@ def fallback_pdf(path, b, report):
         pdf.showPage()
     from .report_figures import draw_pdf_details
     draw_pdf_details(pdf, report)
+    checks = report.get("development_length",[])
+    if checks:
+        from .development_length import check_label
+        for i,c in enumerate(checks):
+            if i%40==0:
+                label(45,page_h-50,"Bar development and anchorage | M20 / Fe500",15)
+                label(45,page_h-70,"IS 456 26.2.1 and 34.2.4.3 | NBC 105:2025 Annex A 4.4.2",9)
+            label(45,page_h-95-(i%40)*17,
+                  f"{c['member']} {c['location']} | {c['target']} | {check_label(c)}",8)
+            if i%40==39 or i==len(checks)-1:
+                pdf.showPage()
     pdf.save()
 
 
@@ -337,6 +526,8 @@ def write_package(b, dxf_path, report=None):
             row["bars"] = None
     consolidate_columns(report)
     check_footing_locations(b, report)
+    from .development_length import DevelopmentLengthAgent
+    report["development_length"] = DevelopmentLengthAgent().run(report)
     doc = ezdxf.readfile(dxf)
     # Refresh the developed house section with the latest footing trials.
     from .house_section import draw_house_section
@@ -379,4 +570,5 @@ def write_package(b, dxf_path, report=None):
                 pass
     if not compiled:
         fallback_pdf(pdf, b, report)
-    return {"tex": str(tex), "pdf": str(pdf), "details_dxf": str(details), "latex_compiled": compiled}
+    return {"tex": str(tex), "pdf": str(pdf), "details_dxf": str(details), "latex_compiled": compiled,
+            "development_length": report["development_length"]}

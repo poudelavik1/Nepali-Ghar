@@ -38,6 +38,13 @@ storey levels, columns, beam spans, support faces, section references and
 stirrup zoning. Use `agentfinal.dxf` as the precedent for cross-section
 linework and reinforcement callouts.
 
+Show matching trial beam bars through interior beam-column joints and aligned
+column bars through adjacent column segments. Label interior tension
+development targets and show the measured horizontal anchorage at exterior
+joints. At exterior terminations, show the inward L-hook and label its
+required tail separately from the horizontal anchorage. Mark short joints
+and identify the hook drawing as schematic until its bend and fit are checked.
+
 1. Identify the beam mark, floor and grid line. Draw the full run with support
    faces and dimension the clear spans. Indicate any change in beam depth
    or level.

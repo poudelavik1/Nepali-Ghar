@@ -4,6 +4,7 @@ All forces use kN, m. Trial reinforcement uses M20, Fe500 and mm.
 These calculations require independent structural and geotechnical review.
 """
 import math
+from collections import defaultdict
 
 
 def slab_trial(moment, thickness):
@@ -103,6 +104,76 @@ def footing_trial(rows, column_m, inputs, ultimate_rows=None):
                                       one_way_mpa=one_way, punching_mpa=punching, cover_mm=75,
                                       bar_diameter_mm=dia, bar_spacing_mm=spacing, area_mm2_per_m=area)
                         return result
+    return result
+
+
+def combined_footing_screen(pads, bounds, inputs):
+    """Check bearing of a fixed rectangle and screen concentric gravity punching.
+
+    Same-name ETABS results can contain several modal variants. Envelope each
+    support's pressure contribution within the case before combining supports.
+    """
+    xmin, ymin, xmax, ymax = bounds
+    lx, ly = xmax-xmin, ymax-ymin
+    area = lx*ly
+    cx, cy = (xmin+xmax)/2, (ymin+ymax)/2
+    h = max(p.get("trial_thickness_m") or 0 for p in pads)
+    depth = inputs.get("depth_m")
+    allowable = inputs.get("bearing_kpa")
+    soil_weight = inputs.get("soil_weight")
+    result = {"status": "Bearing inputs or service reactions unavailable", "length_x_m": lx,
+              "length_y_m": ly, "trial_thickness_m": h, "bearing_kpa": allowable,
+              "bearing_source": inputs.get("bearing_source", "assumed/unverified")}
+    if depth is None or not allowable or soil_weight is None or not 0 < h <= depth:
+        return result
+
+    by_pad = []
+    for pad in pads:
+        cases = defaultdict(list)
+        for row in pad.get("reactions", []):
+            if any(key not in row or not math.isfinite(row[key]) for key in ("p", "mx", "my", "fx", "fy")):
+                return result
+            cases[row["case"]].append(row)
+        by_pad.append(cases)
+    if not by_pad[0] or any(cases.keys() != by_pad[0].keys() for cases in by_pad):
+        return result
+
+    overburden = 25*h + soil_weight*(depth-h)
+    qmin, qmax, governing = math.inf, -math.inf, None
+    for case in by_pad[0]:
+        for sx, sy in ((-1,-1), (-1,1), (1,-1), (1,1)):
+            low = high = overburden
+            for pad, cases in zip(pads, by_pad):
+                lows, highs = [], []
+                for r in cases[case]:
+                    q = r["p"]/area*(1+6*sx*(pad["x"]-cx)/lx+6*sy*(pad["y"]-cy)/ly)
+                    # Bound both possible signs of local base moments and horizontal load transfer.
+                    dq = 6/area*((abs(r["my"])+depth*abs(r["fx"]))/lx
+                                +(abs(r["mx"])+depth*abs(r["fy"]))/ly)
+                    lows.append(q-dq)
+                    highs.append(q+dq)
+                low += min(lows)
+                high += max(highs)
+            qmin = min(qmin, low)
+            if high > qmax:
+                qmax, governing = high, case
+    status = "Trial passes bearing envelope" if qmin >= 0 and qmax <= allowable else "Revise trial for bearing or uplift"
+    result.update(status=status, qmin_kpa=qmin, qmax_kpa=qmax, governing_case=governing)
+
+    # IS 456 Table 18 gravity factor. Direct shear only, with zero bearing relief.
+    d = h-0.075-1.5*0.025  # Conservative trial effective depth for bars up to 25 mm.
+    punching = []
+    for pad, cases in zip(pads, by_pad):
+        gravity, c = cases.get("SLS: Gravity"), pad.get("column_m", 0)
+        if not gravity or d <= 0 or c <= 0:
+            continue
+        if min(pad["x"]-xmin, xmax-pad["x"], pad["y"]-ymin, ymax-pad["y"]) < (c+d)/2:
+            continue  # This screen uses the full interior perimeter of a square column.
+        p = max(r["p"] for r in gravity)
+        if p > 0:
+            punching.append({"pad": pad["tag"], "d_mm": d*1000,
+                             "direct_mpa": 1.5*p/(1000*4*(c+d)*d), "limit_mpa": 0.25*math.sqrt(20)})
+    result["gravity_punching"] = punching
     return result
 
 

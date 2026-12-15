@@ -163,6 +163,16 @@ Each run writes its files under `out/<owner>/`. When the owner is blank, the pro
 - `<name>.EDB` is saved there when ETABS is available. The RC checks report is saved there when design screening is enabled.
 - `<name>.png` is an additional full preview with `--png`.
 
+### Foundation arrangement rules
+
+1. Screen the centered trial pads against the plot outline and each other. Use 300 mm of clear edge-to-edge distance as the project screening trigger for both checks. These values are planning assumptions.
+2. Where a trial pad crosses the property line or has less than the screening clearance, look for a clear grid-aligned strap running inward to an interior pad. If one is unavailable, leave the alignment pending for engineering review.
+3. Where adjacent trial pads overlap, touch, or have less than 300 mm clear, group the affected columns for a combined footing. Where the group also meets the boundary trigger, flag a boundary-constrained combined footing and verify that the shared base lies inside the property.
+4. Carry the `SF` and `CF` marks into the dashboard, calculation book, and foundation DXF. Keep the isolated pad checks visible as trial inputs. Size and verify the selected arrangement, including soil bearing, settlement, concrete strength, and reinforcement, before issuing construction details.
+5. Draw each combined footing as one rectangular trial outline with the column symbols inside it. Draw each grid-aligned strap with two solid edges and leave unresolved supports without a beam outline.
+6. Screen combined footing bearing using concurrent service load cases and the entered gross allowable bearing pressure. Use IS 1904:2021 and IS 6403:1981 for geotechnical review. The IS 456:2000 gravity punching check uses the direct contribution at interior square columns. Complete the Clause 34 concrete design, including flexure, one-way shear, punching with moment transfer and development length, before detailing reinforcement. The workflow retains the Nepal seismic load cases and review requirements.
+7. If a straight strap is unavailable, keep an isolated pad as a review option when its trial footprint lies within the plot. Confirm surveyed clearance, room for excavation and formwork, bearing and settlement. If two or more unresolved edge columns share a grid row, screen rectangular combined trials along that row, including adjacent available columns where feasible. Reject footprints that conflict with the plot or other footings, and report any loss of full soil contact or excess bearing pressure. Keep these alternatives pending until an engineer selects and designs one.
+
 When ETABS is available, member design and sizing iterations run by default and populate the trial beam and column details. Use `--no-etabs-design` to skip that analysis. Without ETABS results, the sheets mark reinforcement as pending. The PDF is compiled from LaTeX when `pdflatex` or `xelatex` is available, with a PDF renderer as a fallback. Trial details require engineer review, including anchorage, confinement, joints, slabs, stairs and foundations.
 
 To render a zoomed preview of part of a DXF:

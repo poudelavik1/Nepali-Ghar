@@ -3,10 +3,11 @@ import math
 
 import ezdxf
 from ezdxf.enums import TextEntityAlignment
-from shapely.geometry import Polygon, LineString
+from shapely.geometry import Polygon, LineString, box
 from shapely.ops import unary_union
 
-LAYERS = {"FD_OUTLINE": 7, "FD_GRID": 8, "FD_DIM": 3, "FD_BAR": 1, "FD_DIST": 4, "FD_TEXT": 7}
+LAYERS = {"FD_OUTLINE": 7, "FD_GRID": 8, "FD_DIM": 3, "FD_BAR": 1, "FD_DIST": 4, "FD_TEXT": 7,
+          "FD_CONCEPT": 6}
 
 
 def draw_foundation_stairs(doc, b, report, origin=(0, 0)):
@@ -27,9 +28,10 @@ def draw_foundation_stairs(doc, b, report, origin=(0, 0)):
     def rect(x, y, w, h, layer="FD_OUTLINE"):
         poly([(x,y),(x+w,y),(x+w,y+h),(x,y+h)], layer)
 
-    def txt(value, x, y, h=0.18, center=False):
+    def txt(value, x, y, h=0.18, center=False, right=False):
         e = m.add_text(str(value), height=h, dxfattribs={"layer": "FD_TEXT"})
-        e.set_placement((x,y), align=TextEntityAlignment.MIDDLE_CENTER if center else TextEntityAlignment.LEFT)
+        alignment = TextEntityAlignment.MIDDLE_CENTER if center else TextEntityAlignment.LEFT
+        e.set_placement((x,y), align=TextEntityAlignment.RIGHT if right else alignment)
 
     def circle(x,y,r,layer="FD_GRID"):
         m.add_circle((x,y),r,dxfattribs={"layer": layer})
@@ -63,6 +65,8 @@ def draw_foundation_stairs(doc, b, report, origin=(0, 0)):
         txt(note,ox+0.4,y-0.65,0.24)
 
     data=report.get("surface_foundation_checks", {})
+    arrangements=data.get("foundation_layout", {}).get("arrangements", [])
+    review_marks={pad: item["mark"] for item in arrangements for pad in item["pads"]}
     footings=data.get("footings", [])
     if not footings:
         bases={}
@@ -85,12 +89,13 @@ def draw_foundation_stairs(doc, b, report, origin=(0, 0)):
     xs,ys=s["xs"],s["ys"]
     margin=max([f.get("size_m") or 0 for f in footings]+[1])/2+1.8
     pw=max(xs)-min(xs)+2*margin+2
-    ph=max(max(ys)-min(ys)+2*margin+4, 6+len(footings)*0.43)
+    concept_height=1.15+len(arrangements)*0.8 if arrangements else 0
+    ph=max(max(ys)-min(ys)+2*margin+4, 6+len(footings)*0.43+concept_height)
     sheet_w=max(27,pw+13)
     groups={}
     for f in footings:
         key=(f.get("size_m"),f.get("trial_thickness_m"),f.get("column_m",cols.get((round(f["x"],4),round(f["y"],4)),s["col"])),
-             f.get("bar_diameter_mm"),f.get("bar_spacing_mm"))
+             f.get("bar_diameter_mm"),f.get("bar_spacing_mm"),f["tag"] in review_marks)
         groups.setdefault(key,[]).append(f)
     detail_rows=math.ceil(len(groups)/2)
     height=ph+detail_rows*8+3
@@ -114,38 +119,100 @@ def draw_foundation_stairs(doc, b, report, origin=(0, 0)):
         dim_h(px+a,px+c,py+max(ys)+margin-0.8,f"{(c-a)*1000:.0f}")
     for a,c in zip(ys,ys[1:]):
         dim_v(py+a,py+c,px+min(xs)-margin+0.8,f"{(c-a)*1000:.0f}")
+    positions={f["tag"]: (px+f["x"],py+f["y"]) for f in footings}
+    pad_shapes={}
     for f in footings:
-        x,y=px+f["x"],py+f["y"]
+        if size := f.get("size_m"):
+            x,y=positions[f["tag"]]
+            half=size/2
+            pad_shapes[f["tag"]]=box(x-half,y-half,x+half,y+half)
+    combined_pads=set()
+    labels_on_left=set()
+    for item in arrangements:
+        if item["type"] in ("Combined footing", "Boundary-constrained combined footing"):
+            tags=item["pads"]
+            xmin,ymin,xmax,ymax=item["rectangle_m"]
+            rect(px+xmin,py+ymin,xmax-xmin,ymax-ymin,"FD_CONCEPT")
+            combined_pads.update(tags)
+            txt(item["mark"],px+(xmin+xmax)/2,py+(ymin+ymax)/2-0.32,0.18,True)
+        elif item["type"] == "Strap footing":
+            for a,c in item["links"]:
+                start,end=positions[a],positions[c]
+                dx,dy=end[0]-start[0],end[1]-start[1]
+                length=math.hypot(dx,dy)
+                if length < 1e-8:
+                    continue
+                labels_on_left.add(a if dx > 0 else c)
+                # The offset makes both beam edges readable. Beam sizing is pending.
+                offset=(-dy/length*0.18,dx/length*0.18)
+                pads=pad_shapes[a].union(pad_shapes[c])
+                for side in (-1,1):
+                    edge=LineString([(x+side*offset[0],y+side*offset[1]) for x,y in (start,end)])
+                    visible=edge.difference(pads)
+                    segments=[visible] if visible.geom_type == "LineString" else visible.geoms
+                    for segment in segments:
+                        if segment.length > 1e-8:
+                            poly(list(segment.coords),"FD_CONCEPT",close=False)
+    for f in footings:
+        tag=f["tag"]
+        x,y=positions[tag]
         size=f.get("size_m")
         col=f.get("column_m",cols.get((round(f["x"],4),round(f["y"],4)),s["col"]))
-        if size:
+        if size and tag not in combined_pads:
             rect(x-size/2,y-size/2,size,size)
         rect(x-col/2,y-col/2,col,col)
-        txt(f["tag"],x+(size or col)/2+0.12,y+0.12,0.17)
+        right=tag in labels_on_left
+        label_x=x-(col/2+0.10) if right else x+col/2+0.10
+        txt(tag,label_x,y+col/2+0.10,0.17,right=right)
+        if tag in review_marks and tag not in combined_pads:
+            txt(review_marks[tag],label_x,y+col/2+0.34,0.15,right=right)
     sx, sy = ox+pw+0.3, top-2.2
-    txt("FOOTING SCHEDULE", sx, sy, 0.24)
+    txt("ISOLATED TRIAL PAD SCHEDULE", sx, sy, 0.24)
     inp=data.get("foundation_inputs", {})
     txt(f"Bearing {inp.get('bearing_kpa', 150):.0f} kPa  |  {inp.get('bearing_source', 'assumed/unverified')}",
         sx, sy-0.5, 0.17)
-    txt("Mark    B x B (mm)     h (mm)     Bottom EW", sx, sy-1.1, 0.17)
+    txt("Mark    B x B (mm)     h (mm)     Bottom EW     Review", sx, sy-1.1, 0.17)
     for i,f in enumerate(footings):
         size, h = f.get("size_m"), f.get("trial_thickness_m")
         bars = (f"{f['bar_diameter_mm']} @ {f['bar_spacing_mm']}" if f.get("bar_diameter_mm") else "pending")
         txt(f"{f['tag']:5}    " + (f"{size*1000:.0f} x {size*1000:.0f}" if size else "pending") +
-            (f"     {h*1000:.0f}" if h else "     --") + ("       " + bars), sx, sy-1.65-i*0.43, 0.16)
-    txt("EW = each way. Trial sizes require site verification.", sx, sy-2.1-len(footings)*0.43, 0.15)
+            (f"     {h*1000:.0f}" if h else "     --") + "       " + bars + "      " + review_marks.get(f["tag"], ""),
+            sx, sy-1.65-i*0.43, 0.16)
+    schedule_end=sy-2.1-len(footings)*0.43
+    txt("EW = each way. Trial sizes require site verification.", sx, schedule_end, 0.15)
+    if arrangements:
+        txt("MAGENTA OUTLINES SHOW COMBINED BASES AND STRAP BEAMS.",sx,schedule_end-0.5,0.16)
+        txt("CONCEPT ONLY. FOOTPRINTS AND BEAM SIZES PENDING.",sx,schedule_end-0.75,0.16)
+    for i,item in enumerate(arrangements):
+        row=schedule_end-1.15-i*0.8
+        txt(f"{item['mark']}  {item['type']}",sx,row,0.16)
+        note="  |  GRID-ALIGNED SUPPORT PENDING" if item["type"] == "Strap footing review" else ""
+        if design := item.get("design"):
+            note=f"  |  {design['length_x_m']*1000:.0f} x {design['length_y_m']*1000:.0f} mm trial"
+            if item["crosses_property_line"] or item["footprint_conflicts"]:
+                note+="  |  FOOTPRINT CONFLICT"
+        txt(", ".join(item["pads"])+note,sx,row-0.25,0.14)
     y0=top-ph
     txt("Trial sizes use "+str(data.get("foundation_inputs",{}).get("bearing_source","unverified bearing"))+
         ". Tie beams and boundary solutions require design.",ox+0.4,y0+0.2,0.17)
+    base_checks={c["location"].removeprefix("base into "):c
+                 for c in report.get("development_length",[])
+                 if c["category"]=="column" and c["target"]=="Ld tension"
+                 and c["location"].startswith("base into ") and c["available_mm"] is not None}
     for i,(key,items) in enumerate(groups.items()):
-        size,h,col,dia,spacing=key
+        size,h,col,dia,spacing,review=key
         x=ox+(i%2)*sheet_w/2+0.35
         y=y0-0.5-(i//2)*8
         w=sheet_w/2-0.7
         rect(x,y-7.5,w,7.5)
         line((x,y-0.8),(x+w,y-0.8))
         tags=", ".join(f["tag"] for f in items)
-        txt("SECTION  "+tags[:65],x+0.2,y-0.5,0.2)
+        txt(("ISOLATED TRIAL ONLY  " if review else "SECTION  ")+tags[:65],x+0.2,y-0.5,0.2)
+        checks=[base_checks[f["tag"]] for f in items if f["tag"] in base_checks]
+        if checks:
+            from .development_length import check_label
+            worst=max(checks,key=lambda c:c["required_mm"]-c["available_mm"])
+            txt("Column base Ld, governing: "+check_label(worst),x+0.2,y-1.15,0.15)
         # Section is schematic, with dimensions taken from the trial where available.
         bw=min(w-2,5.5)
         bh=0.9
@@ -162,7 +229,13 @@ def draw_foundation_stairs(doc, b, report, origin=(0, 0)):
         txt((f"Trial thickness {h*1000:.0f} mm" if h else "Thickness pending")+"  |  NTS",x+0.2,y-6.1,0.17)
         txt((f"Bottom bars {dia} dia @ {spacing} mm EW, trial" if dia else "Reinforcement design pending"),
             x+0.2,y-6.7,0.17)
-        txt("Check anchorage, settlement and punching with engineer.",x+0.2,y-7.15,0.14)
+        check=items[0].get("anchorage")
+        if check:
+            from .development_length import check_label
+            dim_h(sx+bw/2+0.35,sx+bw-0.25,sy+0.55,"Available straight")
+            txt("Bottom bar Ld (available/required): "+check_label(check),x+0.2,y-7.15,0.14)
+        else:
+            txt("Bottom bar development length pending.",x+0.2,y-7.15,0.14)
     next_top=top-height-2
     by_story={}
     for area in s["stair_areas"]:

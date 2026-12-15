@@ -20,6 +20,50 @@ def screening_tex(report, escape):
         lines += [escape(v) + r"\par" for v in seismic["issues"]]
     data = report.get("surface_foundation_checks")
     if data:
+        layout = data.get("foundation_layout")
+        if layout:
+            lines += [r"\section*{Foundation arrangement screen}",
+                      f"Planning triggers are less than {layout['pad_gap_screen_m']*1000:.0f} mm between trial pads "
+                      f"or less than {layout['boundary_screen_m']*1000:.0f} mm to the property line, including crossings. "
+                      r"These are project screening distances. For marked groups, the isolated dimensions and steel "
+                      r"below are trial inputs. Combined bases are rectangular. Straps require a clear grid-aligned support.",
+                      r"The combined footing bearing envelope uses full contact, gross soil pressure and an allowance for "
+                      r"either sign of base moments and horizontal force transfer. IS 1904:2021 and IS 6403:1981 govern the "
+                      r"geotechnical review. IS 456:2000 Clause 34 governs footing concrete design. "
+                      r"The direct gravity punching screen uses 1.5 times the service gravity reaction (Table 18), "
+                      r"the interior perimeter at $d/2$ and the square-column stress limit from Clause 31.6. "
+                      r"The screen omits soil relief and moment transfer. Complete flexure, one-way shear, punching "
+                      r"under all governing combinations, and development length before issuing reinforcement."]
+            for item in layout["arrangements"]:
+                lines.append(escape(f"{item['mark']} {item['type']} ({', '.join(item['pads'])}). "
+                                    f"{item['reason']}. Design pending.") + r"\par")
+                if item.get("isolated_review"):
+                    lines.append(r"The isolated trial pad is inside the modeled plot. Retention requires a survey, "
+                                 r"excavation clearance, verified bearing and settlement review.\par")
+                if design := item.get("design"):
+                    lines.append(escape(f"Rectangular trial {design['length_x_m']:.2f} by {design['length_y_m']:.2f} m, "
+                                        f"{design['trial_thickness_m']:.2f} m thick. {design['status']}.") + r"\par")
+                    if item["crosses_property_line"] or item["footprint_conflicts"]:
+                        lines.append(escape("Trial outline conflicts with site clearance. "
+                                            "Resolve property line and adjacent pad conflicts before sizing.") + r"\par")
+                    if "qmax_kpa" in design:
+                        lines.append(escape(f"Service soil pressure {design['qmin_kpa']:.1f} to {design['qmax_kpa']:.1f} kPa. "
+                                            f"Gross bearing input {design['bearing_kpa']:.0f} kPa ({design['bearing_source']}). "
+                                            f"Maximum pressure case {design['governing_case']}.") + r"\par")
+                    for check in design.get("gravity_punching", []):
+                        lines.append(escape(f"{check['pad']} direct gravity punching {check['direct_mpa']:.3f} MPa, "
+                                            f"limit {check['limit_mpa']:.3f} MPa, trial d = {check['d_mm']:.0f} mm.") + r"\par")
+            if layout.get("edge_alternatives"):
+                lines.append(r"\subsection*{Rectangular edge-row alternatives}")
+            for item in layout.get("edge_alternatives", []):
+                design = item["design"]
+                lines.append(escape(f"{item['mark']} ({', '.join(item['pads'])}), rectangular trial "
+                                    f"{design['length_x_m']:.2f} by {design['length_y_m']:.2f} m, "
+                                    f"{design['trial_thickness_m']:.2f} m thick, {item['edge_clearance_m']:.2f} m clear to "
+                                    f"the modeled plot boundary. {design['status']}. Design pending.") + r"\par")
+                if "qmax_kpa" in design:
+                    lines.append(escape(f"Service soil pressure {design['qmin_kpa']:.2f} to {design['qmax_kpa']:.2f} kPa. "
+                                        f"Gross bearing input {design['bearing_kpa']:.0f} kPa ({design['bearing_source']}).") + r"\par")
         lines += [r"\section*{Isolated footing bearing screen}",
                   r"Unverified bearing values are illustrative assumptions. Square pads use concurrent service reactions, "
                   r"full contact, trial thickness and backfill weight. Structural screening uses an upper-bound "
@@ -31,7 +75,9 @@ def screening_tex(report, escape):
                   r"The ultimate pressure bound is used for the column-face moment $M=q a^2/2$, "
                   r"where $a=(B-c)/2$. Check the resulting shear and reinforcement against the complete design."]
         for f in data["footings"]:
-            lines.append(escape(f"{f['tag']} at ({f['x']:.2f}, {f['y']:.2f}) m. {f['status']}.") + r"\par")
+            arrangement = f.get("foundation_arrangement", "Isolated trial")
+            lines.append(escape(f"{f['tag']} at ({f['x']:.2f}, {f['y']:.2f}) m. {f['status']}. "
+                                f"Arrangement: {arrangement}.") + r"\par")
             if f.get("size_m"):
                 lines.append(footing_figure(f))
                 lines.append(f"Trial width {f['size_m']:.2f} m, trial thickness {f['trial_thickness_m']:.2f} m, "

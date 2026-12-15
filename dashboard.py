@@ -885,8 +885,9 @@ elif wizard_step == 5:
         if any(not slab.get("trial") and slab["kind"] != "floor slab" for slab in checks.get("slabs", [])):
             st.warning("Some stair sections need redesign. Review supports and force peaks, then revise the stair "
                        "thickness in House details and rerun analysis.")
-        st.subheader("Isolated footings")
-        footings = [{k: f.get(k) for k in ("tag", "x", "y", "size_m", "qmax_kpa", "status", "location_notes")}
+        st.subheader("Trial footing checks")
+        footings = [{k: f.get(k) for k in ("tag", "x", "y", "size_m", "qmax_kpa", "status",
+                                           "foundation_arrangement", "location_notes")}
                     for f in checks.get("footings", [])]
         if footings:
             st.dataframe(pd.DataFrame(footings), use_container_width=True)
@@ -937,6 +938,7 @@ elif wizard_step == 6:
                 refresh_foundations(report, b.brief)
                 check_footing_locations(b, report)
                 package = write_package(b, st.session_state["result"]["dxf"], report)
+                report["development_length"] = package["development_length"]
                 path.write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
                 res = st.session_state["result"]
                 input_file = Path(res["folder"]) / (project_stem(b.brief) + ".yaml")
@@ -955,10 +957,35 @@ elif wizard_step == 6:
                 st.success("Foundation calculations and drawings updated.")
             except (ValueError, OSError) as ex:
                 st.error(str(ex))
-        feet = (s.get("surface_foundation_checks") or {}).get("footings", [])
+        checks = s.get("surface_foundation_checks") or {}
+        layout = checks.get("foundation_layout", {})
+        if layout:
+            st.subheader("Foundation arrangement review")
+            st.caption(f"Planning triggers are less than {layout['pad_gap_screen_m']*1000:.0f} mm between trial pads "
+                       f"or less than {layout['boundary_screen_m']*1000:.0f} mm to the property line, including crossings.")
+            for item in layout["arrangements"]:
+                st.warning(f"{item['mark']} · {item['type']} · {', '.join(item['pads'])}. "
+                           f"{item['reason']}. Design pending.")
+                if design := item.get("design"):
+                    st.caption(f"Rectangular trial {design['length_x_m']:.2f} × {design['length_y_m']:.2f} m. "
+                               f"{design['status']}.")
+                    if "qmax_kpa" in design:
+                        st.caption(f"Service pressure {design['qmin_kpa']:.1f} to {design['qmax_kpa']:.1f} kPa. "
+                                   f"Bearing input {design['bearing_kpa']:.0f} kPa ({design['bearing_source']}).")
+                if item.get("isolated_review"):
+                    st.caption("Retaining the isolated pad requires surveyed clearance, excavation access and verified soil data.")
+            if alternatives := layout.get("edge_alternatives"):
+                st.subheader("Rectangular edge-row alternatives")
+                st.dataframe(pd.DataFrame([{"Mark": item["mark"], "Supports": ", ".join(item["pads"]),
+                    "X (m)": round(item["design"]["length_x_m"], 2), "Y (m)": round(item["design"]["length_y_m"], 2),
+                    "Min (kPa)": round(item["design"]["qmin_kpa"], 2) if "qmin_kpa" in item["design"] else None,
+                    "Max (kPa)": round(item["design"]["qmax_kpa"], 2) if "qmax_kpa" in item["design"] else None,
+                    "Screen": item["design"]["status"]} for item in alternatives]), use_container_width=True)
+        feet = checks.get("footings", [])
         if feet:
             st.dataframe(pd.DataFrame([{k: f.get(k) for k in ("tag", "size_m", "trial_thickness_m",
-                "bar_diameter_mm", "bar_spacing_mm", "bearing_source", "status", "location_notes")} for f in feet]),
+                "bar_diameter_mm", "bar_spacing_mm", "bearing_source", "status", "foundation_arrangement",
+                "location_notes")} for f in feet]),
                 use_container_width=True)
         st.caption("Trial checks require engineering review of settlement, sliding, punching with moment transfer, "
                    "anchorage, foundation ties and boundary conditions.")

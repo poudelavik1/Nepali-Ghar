@@ -9,7 +9,7 @@ from ezdxf.enums import TextEntityAlignment
 from .output_paths import project_stem
 
 LAYERS = {"RC_FRAME": 7, "RC_BARS": 1, "RC_LINKS": 3, "RC_LABELS": 7,
-          "RC_SHEETS": 8, "RC_GRID": 8, "RC_DIM": 4}
+          "RC_SHEETS": 8, "RC_GRID": 8, "RC_DIM": 4, "RC_HOOK": 6}
 
 
 def section_points(kind, width, depth, bars, cover=40):
@@ -196,7 +196,10 @@ def draw_sheets(doc, b, report):
         e.set_placement((x, y), align=TextEntityAlignment.MIDDLE_CENTER if center else TextEntityAlignment.LEFT)
 
     records = report["iterations"][-1]["members"]
+    from .development_length import check_label, development_length
     from .frame_elevation import beam_schedules, draw_grid_elevations, stirrup_positions
+    from .joint_drawing import (beam_slab_outline, beam_slab_sides, column_joint_outline,
+                                draw_slab_column_joints, modeled_slab_cells)
     schedules = beam_schedules(records)
     tags, cards, stories = {}, {}, {}
     counts = {"beam": 0, "column": 0}
@@ -228,11 +231,14 @@ def draw_sheets(doc, b, report):
         text(label.upper(),x+.35,top-.66,.28)
         return bottom
 
-    def cage(r, sx, sy, scale):
+    def cage(r, sx, sy, scale, slab=None):
         """Draw the same concrete and reinforcement profile in any section view."""
         kind = r["geometry"]["kind"]
         w,d = r["width_mm"],r["depth_mm"]
-        box(sx,sy,w*scale,d*scale,"RC_FRAME")
+        if slab and any(slab[1]):
+            beam_slab_outline(line,sx,sy,w*scale,d*scale,slab[0]*scale,slab[1])
+        else:
+            box(sx,sy,w*scale,d*scale,"RC_FRAME")
         bars = r.get("bars")
         if not bars:
             return
@@ -256,6 +262,13 @@ def draw_sheets(doc, b, report):
     grid_x = [round(v-b.grid.xs[0], 4) for v in b.grid.xs]
     grid_y = [round(v-b.grid.ys[0], 4) for v in b.grid.ys]
     grid_letters = [chr(65+i) for i in range(len(grid_x))]
+    slab_cells,slab_thickness = modeled_slab_cells(b)
+
+    def slab_at_beam(r):
+        g=r["geometry"]
+        story=g["story"]
+        return (slab_thickness.get(story,0),
+                beam_slab_sides(g,grid_x,grid_y,slab_cells.get(story,set())))
     for index, (story, items) in enumerate(stories.items()):
         x, y = index * (width+2), -65-height
         box(x, y, width, height)
@@ -330,15 +343,19 @@ def draw_sheets(doc, b, report):
         line((x+14.45,y+.22),(x+14.45,y+4.65),"RC_SHEETS")
         text(f"SECTION A-A | {tag}",x+14.75,y+4.15,.21)
         scale=2.05/max(r["width_mm"],r["depth_mm"])
-        cage(r,x+14.85,y+1.55,scale)
+        slab=slab_at_beam(r)
+        r["slab_section"]=slab
+        cage(r,x+15.15,y+1.55,scale,slab)
+        if any(slab[1]):
+            text(f"Slab {slab[0]} mm",x+17.9,y+3.68,.15)
         g=r["geometry"]
         a,c=g["start"],g["end"]
         span=math.dist(a[:2],c[:2])
         text(f"Model level {a[2]:+.3f} m | Member {r['frame']}",x+.3,y+4.25,.19)
         left,right,z=x+1.5,x+13.2,y+2.35
-        box(left,z,right-left,.86,"RC_FRAME")
-        bearing=[]
-        for point,at in ((a,left),(c,right)):
+        bearing = {}
+        faces = [left,right]
+        for end,(point,at) in enumerate(((a,left),(c,right))):
             columns=[row for row,_ in items if row["geometry"]["kind"]=="column"
                      and math.dist(row["geometry"]["start"][:2],point[:2])<1e-4
                      and min(row["geometry"]["start"][2],row["geometry"]["end"][2])-1e-4<=point[2]
@@ -347,18 +364,28 @@ def draw_sheets(doc, b, report):
                 return next((str(label) for value,label in zip(values,labels) if abs(v-value)<1e-4),"?")
             grid=(f"{grid_label(point[0],grid_x,grid_letters)}/"
                   f"{grid_label(point[1],grid_y,range(1,len(grid_y)+1))}")
-            text(grid,at,z-.35,.18,True)
+            text(grid,at,z-.52,.18,True)
             if columns:
                 column=columns[0]
-                box(at-.18,z-.13,.36,1.12,"RC_FRAME")
-                bearing.append((abs(c[0]-a[0])*column["width_mm"]
-                                +abs(c[1]-a[1])*column["depth_mm"])/(2000*span))
+                col_left,col_right=at-.23,at+.23
+                faces[end]=col_right if end==0 else col_left
+                column_joint_outline(line,col_left,col_right,z-.31,z+1.30,z,z+.86,
+                                     left_arm=col_left if end==1 else None,
+                                     right_arm=col_right if end==0 else None)
+                bearing[end]=(abs(c[0]-a[0])*column["width_mm"]
+                              +abs(c[1]-a[1])*column["depth_mm"])/(2000*span)
+        for level in (z,z+.86):
+            line((faces[0],level),(faces[1],level),"RC_FRAME")
+        for end in (0,1):
+            if end not in bearing:
+                line((faces[end],z),(faces[end],z+.86),"RC_FRAME")
+        clear_span=span-sum(bearing.values())
         line((left,z-.64),(right,z-.64),"RC_DIM")
         for at in (left,right):
             line((at-.06,z-.71),(at+.06,z-.57),"RC_DIM")
         length_note=f"Centreline {span:.3f} m"
-        if len(bearing)==2 and span>sum(bearing):
-            length_note += f" | Clear span {span-sum(bearing):.3f} m"
+        if len(bearing)==2 and clear_span>0:
+            length_note += f" | Clear span {clear_span:.3f} m"
         text(length_note,(left+right)/2,z-.56,.17,True)
         mid=(left+right)/2
         line((mid,z-.14),(mid,z+1.06),"RC_DIM")
@@ -366,7 +393,7 @@ def draw_sheets(doc, b, report):
         bars=r.get("bars")
         if bars:
             for offset in (.16,.70):
-                line((left+.21,z+offset),(right-.21,z+offset),"RC_BARS")
+                line((faces[0],z+offset),(faces[1],z+offset),"RC_BARS")
             notes=[]
             for face in ("top","bottom"):
                 row=bars[face]
@@ -374,16 +401,23 @@ def draw_sheets(doc, b, report):
             link=bars["trial_links"]
             text("Trial longitudinal bars  |  "+"  /  ".join(notes),x+.3,y+1.03,.18)
             schedule=schedules.get(r["group"]) if len(bearing)==2 else None
-            if schedule and span>sum(bearing):
-                clear_mm=(span-sum(bearing))*1000
-                inner_left=left+bearing[0]*(right-left)/span
-                inner_right=right-bearing[1]*(right-left)/span
+            if schedule and clear_span>0:
+                clear_mm=clear_span*1000
+                inner_left,inner_right=faces
                 for offset in stirrup_positions(clear_mm,schedule):
                     at=inner_left+offset/clear_mm*(inner_right-inner_left)
                     line((at,z+.09),(at,z+.77),"RC_LINKS")
             text(f"{link['diameter_mm']} dia {link.get('legs',2)}L stirrup",x+14.75,y+1.04,.17)
-            text("Top and bottom bars shown",x+14.75,y+.68,.15)
-            if schedule and (span-sum(bearing))*1000>2*schedule["end_length_mm"]:
+            for index,end in enumerate((1,2)):
+                checks=[c for c in r.get("anchorage",[]) if c["location"].endswith(f" end {end}")]
+                exterior=[c for c in checks if c["target"]=="Ldh"]
+                if exterior:
+                    worst=max(exterior,key=lambda c:c["required_mm"]-c["available_mm"])
+                    message=f"End {end} Ldh {check_label(worst)}"
+                else:
+                    message=f"End {end} anchorage detail pending"
+                text(message,x+14.65,y+.65-index*.28,.125)
+            if schedule and clear_span*1000>2*schedule["end_length_mm"]:
                 text(f"Trial {link['diameter_mm']} dia {schedule['legs']}L | "
                      f"Ends {schedule['end_spacing_mm']} / middle {schedule['middle_spacing_mm']} mm c/c",
                      x+.3,y+.7,.18)
@@ -400,6 +434,7 @@ def draw_sheets(doc, b, report):
     from .beam_reinforcement_plan import draw_beam_reinforcement_plans
     draw_beam_reinforcement_plans(detail_x+115,beam_details,stories,grid_x,grid_y,schedules,
                                  box,line,text,title)
+    draw_slab_column_joints(detail_x+190,slab_cells,slab_thickness,box,line,text,title,panel)
     section_positions = {}
     for kind,number in (("column","CS-01"),("beam","BS-01")):
         sections=[tag for tag,r in cards.items() if r["geometry"]["kind"]==kind]
@@ -415,8 +450,11 @@ def draw_sheets(doc, b, report):
         view = "BEAM ENVELOPE SECTION" if kind=="beam" else "COLUMN SECTION"
         panel(x,y,11.7,6.7,f"{tag}  {view}  {w} x {d} mm")
         scale = min(4/ max(w, d), 2.4 / max(w, d))
-        sx, sy = x+0.7, y+3.05
-        cage(r,sx,sy,scale)
+        sx, sy = x+0.9, y+3.05
+        slab=slab_at_beam(r) if kind=="beam" else None
+        cage(r,sx,sy,scale,slab)
+        if slab and any(slab[1]):
+            text(f"Slab {slab[0]} mm | See BL for each beam",x+4.7,y+2.55,.15)
         if bars:
             link = bars["trial_links"]
             ex=x+4.7
@@ -438,6 +476,11 @@ def draw_sheets(doc, b, report):
             line((ex-.45,y+3.35),(ex-.1,y+3.35),"RC_DIM")
             text(f"{link['diameter_mm']} mm @ {link['spacing_mm']} mm c/c",ex,y+3.2,0.19)
             text(link_description(kind,bars),ex,y+2.9,0.18)
+            if kind=="column":
+                db=bars["diameter_mm"]
+                text(f"Ld tension {development_length(db)} mm | compression {development_length(db,True)} mm",
+                     ex,y+2.47,.16)
+                text("See report for base embedment and splice checks.",ex,y+2.12,.15)
         for j, label in enumerate(detail_label(kind, bars)):
             text(label, x+0.3, y+2.55-j*0.43, 0.21)
         if bars:

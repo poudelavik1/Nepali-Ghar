@@ -428,9 +428,10 @@ class Orchestrator:
             report["layout_revision"] = revision
             from .rc_package import check_footing_locations
             check_footing_locations(b, report)
-            report_path.write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
             summary["layout_revision"] = revision
             summary["surface_foundation_checks"] = report.get("surface_foundation_checks", {})
             b.rc_package = write_package(b, dxf, report)
+            report["development_length"] = b.rc_package["development_length"]
+            report_path.write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
             summary["rc_package"] = b.rc_package
         return summary
